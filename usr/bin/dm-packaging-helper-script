@@ -1,16 +1,7 @@
-#!/bin/bash
+#!/bin/bash -e
 
 ## Copyright (C) 2012 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
-
-set -x
-set -o errexit
-set -o nounset
-set -o pipefail
-set -o errtrace
-shopt -s inherit_errexit
-shopt -s shift_verbose
-export LC_ALL=C
 
 true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
 
@@ -29,9 +20,6 @@ else
    derivative_maker_source_code_dir="$(cd -- "${MYDIR}" && cd -- "../../../../../" && pwd)"
 fi
 
-## required by: make-helper-one.bsh
-cd -- "${derivative_maker_source_code_dir}"
-
 source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/get_colors.sh"
 source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/has.bsh"
 source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/log_run_die.sh"
@@ -40,26 +28,59 @@ source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/u
 source "${derivative_maker_source_code_dir}/packages/kicksecure/genmkfile/usr/share/genmkfile/make-helper-one.bsh"
 source "${MYDIR}/../libexec/developer-meta-files/spdx-reuse.bsh"
 
+## provides was_executed -- source-able guard so a dist-ai test can source this file
+## and call its functions without auto-running it. Guard on the POSTCONDITION (function
+## defined), not the source exit status.
+source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh" || true
+if ! declare -F was_executed >/dev/null; then
+   printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+   exit 1
+fi
+
+## Strict mode on the EXECUTED path only (was_executed) so a dist-ai test that SOURCES
+## this file does not inherit it. Guards the remaining top-level setup below (which a
+## bare '#!/bin/bash -e' shebang does not cover under 'bash script'); main() re-asserts
+## strict for a direct main() caller.
+if was_executed "${BASH_SOURCE[0]}"; then
+   set -o errexit
+   set -o nounset
+   set -o pipefail
+   set -o errtrace
+   shopt -s inherit_errexit
+   shopt -s shift_verbose
+fi
+
 log_level=info
 
 canonical_workflows_dir="${derivative_maker_source_code_dir}/packages/kicksecure/developer-meta-files/consumer-templates/.github/workflows"
 canonical_dependabot_yml="${derivative_maker_source_code_dir}/packages/kicksecure/developer-meta-files/consumer-templates/.github/dependabot.yml"
 
 [ -v DM_GITHUB_DEV ] || DM_GITHUB_DEV='github-adrelanos'
-## TODO
+## REMINDER: GitLab dev push intentionally disabled (empty). Re-enable by
+## restoring the 'gitlab-adrelanos' default below once a GitLab dev mirror exists.
 #[ -v DM_GITLAB_DEV ] || DM_GITLAB_DEV='gitlab-adrelanos'
 DM_GITLAB_DEV=''
-## TODO
 [ -v DM_GITHUB_MIRROR ] || DM_GITHUB_MIRROR='org-ai-assisted'
 
 ## ArrayBolt3 (fetch-only) is intentionally excluded.
 [ -v DM_PUSH_REMOTES_UNIVERSE ] || DM_PUSH_REMOTES_UNIVERSE=( github-kicksecure github-whonix "${DM_GITHUB_MIRROR}" "${DM_GITHUB_DEV}" "${DM_GITLAB_DEV}")
 [ -v DM_PUSH_BRANCHES_UNIVERSE ] || DM_PUSH_BRANCHES_UNIVERSE=( main master trixie )
 
+## Branch universe for the unsigned, mirror-only AI push path
+## (pkg_git_push_atomic_unsigned). Carries 'ai' -- the AI model's work branch --
+## in ADDITION to the shared universe.
+## 'ai' is DELIBERATELY absent from DM_PUSH_BRANCHES_UNIVERSE above: the signed
+## path (internal_git_push_atomic_all_remotes) fans out to EVERY remote in
+## DM_PUSH_REMOTES_UNIVERSE, which includes the real upstreams
+## (github-kicksecure / github-whonix); the 'ai' branch must never reach them.
+## pkg_git_push_atomic_unsigned pushes only to the bot mirror org (validated by
+## URL), so mirroring 'ai' there is exactly that path's purpose.
+[ -v DM_AI_PUSH_BRANCHES_UNIVERSE ] || DM_AI_PUSH_BRANCHES_UNIVERSE=( ai "${DM_PUSH_BRANCHES_UNIVERSE[@]}" )
+
 ## BEGIN Initialization functions {
 
 check_prerequisites() {
-   local empty_directories cache_dirs
+   local empty_directories
 
    if ! test -d "${derivative_maker_source_code_dir}"; then
       printf '%s\n' "FATAL ERROR: derivative_maker_source_code_dir '${derivative_maker_source_code_dir}' does not exist or is not a directory."
@@ -74,31 +95,22 @@ check_prerequisites() {
    fi
 
    test -x "${MYDIR}/dm-check-unicode"
+   test -x "${MYDIR}/dm-clean-regenerable-caches"
 
    has safe-rm
    has sq-git
    has append
    has overwrite
 
-   if ! "${MYDIR}/dm-check-unicode"; then
-      printf '%s\n' "FATAL ERROR: derivative_maker_source_code_dir '${derivative_maker_source_code_dir}' contains Unicode or is mislocated."
-      exit 1
+   ## Clear regenerable tool caches before content checks.
+   if [ "${parsed_dry_run}" = 'true' ]; then
+      "${MYDIR}/dm-clean-regenerable-caches" --dry-run -- "${derivative_maker_source_code_dir}"
+   else
+      "${MYDIR}/dm-clean-regenerable-caches" -- "${derivative_maker_source_code_dir}"
    fi
 
-   cache_dirs="$(
-      find "${derivative_maker_source_code_dir}" \
-      -not -ipath '*/.git/*' \
-      -type d \
-      \( \
-      -name '.pytest_cache' -o \
-      -name '.mypy_cache'   -o \
-      -name '__pycache__' \
-      \)
-   )"
-
-   if [ -n "${cache_dirs}" ]; then
-      printf '%s\n' \
-        "FATAL ERROR: derivative_maker_source_code_dir '${derivative_maker_source_code_dir}' contains cache directories. Found: '${cache_dirs}'"
+   if ! "${MYDIR}/dm-check-unicode"; then
+      printf '%s\n' "FATAL ERROR: derivative_maker_source_code_dir '${derivative_maker_source_code_dir}' contains Unicode or is mislocated."
       exit 1
    fi
 
@@ -519,6 +531,29 @@ is_changelog_bump_commit() {
    [ "$(git log --format=%s -1)" = 'bumped changelog version' ]
 }
 
+## True when a 'git remote add/set-url/rm' would have NO effect -- the remote is already at
+## that url, already present, or already absent. Lets dry_run_or_run skip the fork so
+## pkg_git_remotes_add re-runs cheaply over ~60 repos when the remotes already match (e.g.
+## dm-tidy's phase-1 ensure, which otherwise re-sets every remote on every run -- a free
+## speedup, and it no longer errors on the already-removed 'origin').
+git_remote_is_noop() {
+   [ "$1" = "git" ] && [ "$2" = "remote" ] || return 1
+   case "$3" in
+      set-url)
+         [ "$(git remote get-url -- "$4" 2>/dev/null)" = "$5" ]
+         ;;
+      add)
+         git remote get-url -- "$4" >/dev/null 2>&1
+         ;;
+      rm|remove)
+         ! git remote get-url -- "$4" >/dev/null 2>&1
+         ;;
+      *)
+         return 1
+         ;;
+   esac
+}
+
 dry_run_or_run() {
    if [ "${batch_meta_dry_run}" = "true" ]; then
       ## WOULD goes to stderr so it survives `>/dev/null` on the
@@ -533,6 +568,8 @@ dry_run_or_run() {
       [ -p /dev/stdin ] && cat >/dev/null
       return 0
    fi
+   ## Skip a git-remote write whose effect is already present (idempotent, cheap re-runs).
+   git_remote_is_noop "$@" && return 0
    "$@"
 }
 
@@ -2065,12 +2102,12 @@ pkg_git_push_atomic_unsigned() {
    esac
 
    existing_branches=()
-   for branch in "${DM_PUSH_BRANCHES_UNIVERSE[@]}"; do
+   for branch in "${DM_AI_PUSH_BRANCHES_UNIVERSE[@]}"; do
       git show-ref --verify --quiet -- "refs/heads/${branch}" \
          && existing_branches+=( "${branch}" )
    done
    if [ "${#existing_branches[@]}" -eq 0 ]; then
-      log notice "none of (${DM_PUSH_BRANCHES_UNIVERSE[*]}) exist locally; nothing to push"
+      log notice "none of (${DM_AI_PUSH_BRANCHES_UNIVERSE[*]}) exist locally; nothing to push"
       return 0
    fi
 
@@ -2801,6 +2838,33 @@ pkg_need_version_bump_do() {
    return 0
 }
 
+## TODO REVIEW THIS FUNCTION
+## Archive a resolved per-.deb CycloneDX SBOM for every binary package of the current
+## repo, from the local reprepro index.
+pkg_sbom_archive() {
+   local archive_dir repo_dir
+
+   ## Non-package repos have no SBOM to archive.
+   [ -f debian/control ] || return 0
+
+   ## debsbom might legitimately be missing. This function is best-effort only.
+   if ! has debsbom; then
+      true "INFO: ${FUNCNAME[0]}: debsbom not installed; skipping resolved SBOM archive (local provenance only)."
+      return 0
+   fi
+
+   ## Resolved SBOMs live in their OWN local git repo (default ~/sourcesown/dist-sbom),
+   ## NOT beside the .deb in the reprepro pool: reprepro owns pool/ and dists/ exclusively
+   ## and would reject or clobber foreign files dropped there, and debsbom reads only the
+   ## dists/ index (sbom_archive_apt_root symlinks Release + binary-*/Packages), so pool/
+   ## is never touched. The .deb files themselves are never git-tracked -- only the
+   ## resolved *.cdx.json, committed by sbom_archive_commit.
+   archive_dir="${dist_sbom_archive_dir:-${HOME}/sourcesown/dist-sbom}"
+   repo_dir="${dist_apt_repository_folder:-${local_apt_repository_base:-/srv/derivative-maker${dist_build_slot:+/${dist_build_slot}}}/aptrepo_local/${derivative_repository_name}}"
+
+   "${MYDIR}/dm-sbom-archive" "${repo_dir}" "${archive_dir}" "${derivative_repository_name}"
+}
+
 ## For all packages that have modifications since the last changelog bump:
 ##
 ## * Regenerates manpages
@@ -2848,7 +2912,8 @@ pkg_need_version_bump_and_pkg_build_and_reprepro_add() {
 
    true "INFO: ${FUNCNAME[0]}: needs version bump: ${batch_current_package_reponame}"
 
-   ## TODO
+   ## REMINDER: automatic README (re)generation is wired here but disabled;
+   ## pkg_readme_creator_do / pkg_readme_creator_commit implement it.
    #pkg_readme_creator_do
    #pkg_readme_creator_commit
 
@@ -2872,6 +2937,7 @@ pkg_need_version_bump_and_pkg_build_and_reprepro_add() {
    dry_run_or_run genmkfile deb-pkg
    dry_run_or_run genmkfile reprepro-remove
    dry_run_or_run genmkfile reprepro-add
+   dry_run_or_run pkg_sbom_archive
    dry_run_or_run genmkfile deb-cleanup
 
    return 0
@@ -3195,9 +3261,29 @@ verify_release_tags() {
 }
 
 main() {
+   ## Strict mode lives here (not column 0) so the file is source-able; the whole
+   ## run is still strict + xtrace-traced, same as before.
+   set -x
+   set -o errexit
+   set -o nounset
+   set -o pipefail
+   set -o errtrace
+   shopt -s inherit_errexit
+   shopt -s shift_verbose
+   export LC_ALL=C
+
    local post_run_hook repo_path
 
+   ## Init runs inside main (not column 0) so it executes only on run, not on a test's
+   ## source, under strict mode. cd into the tree here (was a top-level call): nothing at
+   ## source time needs it, and sourcing must not change a test's working directory.
+   cd -- "${derivative_maker_source_code_dir}"
+   ## parse_args once, before check_prerequisites reads parsed_dry_run -- the formerly
+   ## redundant parse_args calls (in check_prerequisites and here) are consolidated.
    parse_args "$@"
+   check_prerequisites
+   prepare_system
+   show_debug_variable_info
    batch_meta_dry_run="${parsed_dry_run}"
    if [ "${batch_meta_dry_run}" = "true" ]; then
       ## function 'log_run' honors variable '$dry_run_skip_commands'
@@ -3324,10 +3410,8 @@ declare -A -g git_pid_label=()
 declare -A -g merge_file_reset_list=()
 post_run_hook_list=( 'wait_for_git_processes' )
 
-## Initialization and launch
-check_prerequisites
-prepare_system
-show_debug_variable_info
-main "$@"
-
-true "END: $0"
+## Only auto-run when executed, not when sourced (dist-ai tests source this file).
+if was_executed "${BASH_SOURCE[0]}"; then
+   main "$@"
+   true "END: $0"
+fi

@@ -32,6 +32,9 @@ derivative_maker_source_tree_resolve() {
       fi
    fi
 
+   ## source_code_folder_dist is the project's canonical source-tree variable
+   ## (help-steps/variables sets and exports it); honor a pre-set value, else the
+   ## invocation pwd, else the default checkout.
    if [ -n "${source_code_folder_dist:-}" ]; then
       derivative_maker_source_code_dir="${source_code_folder_dist}"
    elif [ -r "${derivative_maker_invocation_pwd}/help-steps/pre" ]; then
@@ -45,7 +48,7 @@ derivative_maker_source_tree_resolve() {
    fi
 
    printf '%s\n' \
-      "${0##*/}: no derivative-maker source tree at '${derivative_maker_source_code_dir}'." \
+      "${0##*/}: cannot locate the derivative-maker checkout at '${derivative_maker_source_code_dir}'." \
       "  (looked for '${derivative_maker_source_code_dir}/help-steps/pre')" >&2
    if [ "${derivative_maker_source_code_dir}" = "${derivative_maker_in_tree_candidate:-}" ]; then
       ## Bound to the tree this copy lives in, so naming source_code_folder_dist
