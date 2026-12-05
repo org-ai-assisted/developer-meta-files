@@ -4,6 +4,23 @@ Before adding notes to this document, consider if they belong on the Wiki
 instead. This file should be used for anything where a code comment would be
 used in `core-control-file` (which does not support comments).
 
+# debsbom is not a meta-package dependency
+
+`dist-general-cli` must NOT `Depends:` (or `Recommends:`) `debsbom`.
+
+- `debsbom` is packaged in Debian trixie-backports only; its runtime deps are in
+  trixie main.
+- A hard `Depends:` bakes an unsatisfiable dependency into the shipped meta
+  package: end-user apt (and the Qubes template build) has no backports source
+  enabled, so the dependency cannot be resolved and apt breaks.
+- A `Recommends:` would not help either: images are built with
+  `--no-install-recommends`, so it would never enter the image.
+- Instead, `debsbom` is installed at BUILD time from a build-only backports
+  source: `build-steps.d/*_install-packages` for VM/ISO/baremetal images, and the
+  `04_install_qubes_post.sh` hook for Qubes templates. The binary ships in the
+  image (for the build-time SBOM hook and the runtime `derivative-sbom` tool)
+  with no runtime dependency metadata forcing backports onto the user.
+
 # virtualbox-guest-additions-iso dependency mess
 
 Previously, we used `virtualbox-guest-x11` and `virtualbox-guest-utils` to

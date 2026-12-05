@@ -65,9 +65,11 @@ on:
         description: >-
           Explicit org-ai-assisted/dist-ai ref to check out. Empty (the default)
           auto-resolves: the same-named COMPANION branch in dist-ai if it exists,
-          else master -- so a coordinated dist-ai (tests) + consumer (behaviour)
-          change travels under one branch name and is tested together (see the
-          resolve-companion-ref action). Set only to force a specific ref.
+          else dist-ai's 'ai' integration line, else master -- so a coordinated
+          dist-ai (tests) + consumer (behaviour) change travels under one branch
+          name and is tested together, and a consumer's master runs against the
+          live 'ai' line, not stale master (see the resolve-companion-ref action).
+          Set only to force a specific ref.
         required: false
         type: string
         default: ''
@@ -146,20 +148,21 @@ jobs:
           path: component
           persist-credentials: false
 
-      - name: Resolve dist-ai ref (companion branch, else master)
+      - name: Resolve dist-ai ref (same-named, else ai line)
         id: resolve_dist_ai
         if: inputs.dist-ai-ref == ''
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
 
       - name: Checkout dist-ai (test suites)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: org-ai-assisted/dist-ai
           ## Explicit input wins; otherwise the resolved ref -- the component's
-          ## branch-under-test if a same-named branch exists in dist-ai, else master.
-          ## So a coordinated dist-ai (tests) + consumer (behaviour) change lands on
-          ## one branch name and is tested together: no "merge dist-ai first" ordering,
-          ## while master pushes and lone consumer branches stay on dist-ai master.
+          ## branch-under-test if a same-named branch exists in dist-ai, else
+          ## dist-ai's 'ai' integration line, else master. So a coordinated dist-ai
+          ## (tests) + consumer (behaviour) change lands on one branch name and is
+          ## tested together (no "merge dist-ai first" ordering), and a consumer's
+          ## master pushes run against the live 'ai' line rather than stale master.
           ref: ${{ inputs.dist-ai-ref || steps.resolve_dist_ai.outputs.ref }}
           path: dist-ai
           persist-credentials: false
@@ -195,16 +198,18 @@ jobs:
           ## submodules, and recursing multiplies the checkout for no coverage.
           git submodule update --init
 
-      - name: Resolve helper-scripts ref (companion branch, else master)
+      - name: Resolve helper-scripts ref (same-named, else ai line)
         id: resolve_helper_scripts
         if: steps.cfg.outputs.helper_scripts == 'true'
-        ## Same companion-branch resolution as dist-ai above (the action takes the
-        ## companion repo as an input). A coordinated helper-scripts (library) +
-        ## consumer change on one branch name is then tested together, instead of
-        ## the consumer running against helper-scripts@master -- which lacks the
-        ## branch's library changes and yields a false red (e.g. a standalone
-        ## regenerated from the branch's helper-scripts vs a master regen).
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        ## Same resolution as dist-ai above (the action takes the companion repo
+        ## as an input): a same-named branch, else helper-scripts' 'ai'
+        ## integration line, else master. So a coordinated helper-scripts
+        ## (library) + consumer change travels together, AND a consumer's master
+        ## is tested against the live 'ai' helper-scripts rather than stale
+        ## master -- which lacks the integration line's library changes and
+        ## yields a false red (e.g. a standalone regenerated from 'ai'
+        ## helper-scripts vs a master regen).
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
         with:
           repo: org-ai-assisted/helper-scripts
 
@@ -223,6 +228,32 @@ jobs:
         ## (genmkfile make-helper, git-meld). Logic lives in the committed
         ## dist-ai/ci script, not inline (no embedded shell in CI files).
         run: dist-ai/ci/dist-ai-tests-ci-hs-runtime.sh "${GITHUB_WORKSPACE}/helper-scripts"
+
+      - name: Resolve genmkfile ref (same-named, else ai line)
+        id: resolve_genmkfile
+        if: steps.cfg.outputs.genmkfile == 'true'
+        ## Same resolution as helper-scripts above: a same-named branch, else
+        ## genmkfile's 'ai' integration line, else master. A coordinated genmkfile
+        ## (library) + consumer change is tested together, and a consumer's master
+        ## runs against the live 'ai' genmkfile rather than stale master.
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
+        with:
+          repo: org-ai-assisted/genmkfile
+
+      - name: Checkout genmkfile (for suites that source make-helper-one.bsh)
+        if: steps.cfg.outputs.genmkfile == 'true'
+        ## A source-based suite that sources a package script which in turn sources
+        ## genmkfile's make-helper-one.bsh (developer-meta-files-tests source
+        ## dm-packaging-helper-script) needs the checkout, else the top-level source
+        ## aborts. Opt-in per repo via .github/dm-consumer.yml
+        ## (dist-ai-tests.genmkfile: true) so the clone is not imposed on every
+        ## consumer. Sibling dir, matching component/ and helper-scripts/ above.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: org-ai-assisted/genmkfile
+          ref: ${{ steps.resolve_genmkfile.outputs.ref }}
+          path: genmkfile
+          persist-credentials: false
 
       - name: Checkout terminal-poc-corpus (for suites that drive the PoC corpus)
         if: steps.cfg.outputs.terminal_poc_corpus == 'true'
@@ -302,6 +333,7 @@ jobs:
       - name: Run dist-ai suites for this component
         env:
           HS_ARG: ${{ steps.cfg.outputs.hs_arg }}
+          GM_ARG: ${{ steps.cfg.outputs.gm_arg }}
           SKIP_ARGS: ${{ steps.cfg.outputs.skip_args }}
           ## Suites this repo has authorized to exit 77 without failing the run.
           ## An unauthorized skip is a FAILURE: a suite that could not resolve its
@@ -314,7 +346,7 @@ jobs:
           ## when the checkout was not requested (the test then FATALs, as before).
           SECURE_TERMINAL_REPO: ${{ steps.cfg.outputs.secure_terminal == 'true' && format('{0}/secure-terminal', github.workspace) || '' }}
         run: |
-          # shellcheck disable=SC2086  # CATEGORIES / HS_ARG / SKIP_ARGS / ALLOW_SKIP_ARGS are intentional flag lists
+          # shellcheck disable=SC2086  # CATEGORIES / HS_ARG / GM_ARG / SKIP_ARGS / ALLOW_SKIP_ARGS are intentional flag lists
           # Must live INSIDE the run: script, with a single '#'. As a YAML
           # comment above 'run:' it never reached shellcheck at all, so the
           # suppression looked deliberate while doing nothing.
@@ -330,6 +362,7 @@ jobs:
             --component-root "${GITHUB_WORKSPACE}/component" \
             --timeout-core 600 \
             ${HS_ARG} \
+            ${GM_ARG} \
             ${SKIP_ARGS} \
             ${ALLOW_SKIP_ARGS}
 
@@ -367,10 +400,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Resolve dist-ai ref (companion branch, else master)
+      - name: Resolve dist-ai ref (same-named, else ai line)
         id: resolve_dist_ai
         if: inputs.dist-ai-ref == ''
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
 
       - name: Checkout dist-ai (test suites)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

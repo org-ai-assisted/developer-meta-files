@@ -8,8 +8,9 @@ name: 'Resolve companion ref'
 description: >-
   Decide which ref of a companion repo (dist-ai, helper-scripts, ...) to check
   out: this commit when the companion IS the repo under test, a same-named
-  companion branch when one exists, else master. See resolve-companion-ref.sh
-  for why. 'repo' selects the companion; it defaults to dist-ai for back-compat.
+  companion branch when one exists, else the companion's 'ai' integration line,
+  else master. See resolve-companion-ref.sh for why. 'repo' selects the
+  companion; it defaults to dist-ai for back-compat.
 
 inputs:
   repo:

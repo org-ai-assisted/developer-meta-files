@@ -123,7 +123,7 @@ jobs:
           persist-credentials: false
 
       - name: Install bandit
-        uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@ai
         with:
           packages: 'bandit'
           cache-key: ${{ runner.os }}-apt-bandit-${{ hashFiles('.github/workflows/reusable-bandit.yml') }}

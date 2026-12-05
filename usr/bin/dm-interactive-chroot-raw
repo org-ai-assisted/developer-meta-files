@@ -15,11 +15,13 @@ export LC_ALL=C
 true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
 
 MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
-cd -- "${MYDIR}"
 dmf_libexec_dir="${MYDIR}/../libexec/developer-meta-files"
 
 # shellcheck source=../libexec/developer-meta-files/source-tree-lib.bsh
 source "${dmf_libexec_dir}/source-tree-lib.bsh"
+## 'cd' before the resolve is fine (${MYDIR} absolute; resolver reads the captured
+## pwd), but MUST stay after the source, which captures ${PWD} at source time.
+cd -- "${MYDIR}"
 derivative_maker_source_tree_resolve "${MYDIR}" || exit 1
 
 source "${derivative_maker_source_code_dir}/help-steps/pre"

@@ -12,8 +12,10 @@
 ## The setup + regression steps live in org-ai-assisted/dist-ai
 ## (ci/dist-installer-cli-build/*), so this workflow is just the harness and the
 ## logic is versioned alongside the dist-ai test suites. dist-ai is companion-
-## resolved (branch-under-test if it exists, else master), so a coordinated
-## dist-ai + consumer change on one branch name is tested together.
+## resolved (branch-under-test if it exists, else dist-ai's 'ai' integration
+## line, else master), so a coordinated dist-ai + consumer change on one branch
+## name is tested together, and a consumer's master runs against the live 'ai'
+## line, not stale master.
 ##
 ## Consumer usage (.github/workflows/builds.yml):
 ##   jobs:
@@ -44,7 +46,8 @@ on:
       dist-ai-ref:
         description: >-
           Explicit org-ai-assisted/dist-ai ref. Empty (default) auto-resolves the
-          same-named companion branch if it exists, else master.
+          same-named companion branch if it exists, else dist-ai's 'ai' integration
+          line, else master.
         required: false
         type: string
         default: ''
@@ -103,10 +106,10 @@ jobs:
           path: component
           persist-credentials: false
 
-      - name: Resolve dist-ai ref (companion branch, else master)
+      - name: Resolve dist-ai ref (same-named, else ai line)
         id: resolve_dist_ai
         if: inputs.dist-ai-ref == ''
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
 
       - name: Checkout dist-ai (build + setup scripts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -175,7 +178,7 @@ jobs:
         ## trace the indirect callsites or the inlined function-resolution order.
         ## The source template and the helper-scripts sources are linted normally
         ## elsewhere with full context.
-        uses: org-ai-assisted/developer-meta-files/.github/actions/shellcheck@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/shellcheck@ai
         with:
           paths: component/${{ inputs.standalone-path }}
           excludes: 'SC2034,SC2218,SC2317,SC2329'

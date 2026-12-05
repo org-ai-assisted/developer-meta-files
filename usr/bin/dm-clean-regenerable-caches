@@ -56,7 +56,15 @@ clean_caches_cleanup() {
 }
 trap clean_caches_cleanup EXIT
 
+## -depth: process a nested cache (e.g. '.pytest_cache/tmp/__pycache__') BEFORE
+## its parent cache dir, so removing the parent cannot delete a child still
+## queued for its own 'git -C' query (which would fail and abort the run after
+## a successful cleanup).
+## A symlinked source-tree root is intentionally NOT followed (no '-H'): callers
+## pass a real checkout path, and '-H' would widen the symlink-following surface
+## for no use case.
 if ! find "${source_tree_dir}" \
+  -depth \
   -not -ipath '*/.git/*' \
   -type d \
   \( -name '.pytest_cache' -o \

@@ -221,7 +221,7 @@ jobs:
       ## config change invalidates the cache.
       - name: Install build dependencies
         if: steps.gate.outputs.allowed == 'true' && steps.cfg.outputs.apt_packages != ''
-        uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@ai
         with:
           packages: ${{ steps.cfg.outputs.apt_packages }}
           cache-key: ${{ runner.os }}-apt-coverity-${{ github.repository }}-${{ hashFiles('.github/workflows/reusable-coverity.yml') }}

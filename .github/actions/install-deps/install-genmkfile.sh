@@ -48,5 +48,13 @@ readonly upstream_url="https://github.com/${upstream_owner}/genmkfile.git"
 
 git clone --depth=1 --no-tags --branch=master -- "${upstream_url}" "${clone_dir}"
 cd -- "${clone_dir}"
+## genmkfile deb-all-dep resolves build-deps by parsing debian/control with grep-dctrl
+## (dctrl-tools), so that tool must exist BEFORE it runs. It is not preinstalled on the
+## ubuntu-26.04 runner image, so install it here (default-safe, idempotent) rather than
+## relying on every caller to add it to apt-packages. DEBIAN_FRONTEND rides the privileged
+## command via env: sudo's env_reset drops a plain export before apt-get runs.
+"${sudo_prefix[@]}" apt-get update
+"${sudo_prefix[@]}" env DEBIAN_FRONTEND=noninteractive \
+   apt-get install --yes --no-install-recommends -- dctrl-tools
 "${sudo_prefix[@]}" ./usr/bin/genmkfile deb-all-dep
 "${sudo_prefix[@]}" ./usr/bin/genmkfile install

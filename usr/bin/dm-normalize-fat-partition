@@ -125,9 +125,11 @@ fi
 
 staging="$( mktemp --directory )"
 fresh_image="$( mktemp )"
+dir_list="$( mktemp )"
+file_list="$( mktemp )"
 # shellcheck disable=SC2317  # reached only via the EXIT trap
 cleanup() {
-   safe-rm --recursive --force -- "${staging}" "${fresh_image}"
+   safe-rm --recursive --force -- "${staging}" "${fresh_image}" "${dir_list}" "${file_list}"
 }
 trap cleanup EXIT
 
@@ -153,28 +155,47 @@ mkfs.fat -F 32 \
 ## is pinned to SOURCE_DATE_EPOCH; mcopy -m preserves it into the FAT directory
 ## entry.
 ##
-## Listings captured, NOT fed via '< <( find ... )': a process substitution hides
-## a cd/find failure from errexit, and the loop would then rebuild an EMPTY image
-## that dd overwrites the ESP with -- the same silent-strip failure mode as the
-## extraction listing above. The '[ -n ]' guard keeps an empty set to zero
-## iterations (a flat FAT legitimately has no subdirectories).
+## Each listing is produced by a CHECKED subshell into a temp file, never streamed
+## from '< <( find ... )': a process substitution hides a cd/find/sort failure from
+## errexit/pipefail, so a failed enumeration would silently rebuild an EMPTY root
+## that dd then writes over the real partition -- the same silent-strip failure
+## mode guarded for the extraction above. Redirecting into a file lets the
+## subshell's exit status reach the parent.
 ##
-## NUL-delimited: a file/dir name with a leading/trailing space or a newline must
-## survive verbatim into mmd/mcopy.
+## The status is captured EXPLICITLY ('... >|file || rc=$?'), NOT tested with
+## 'if ! ( ... ) >file': a redirection-OPEN failure (noclobber over the existing
+## mktemp file, EROFS, ENOSPC, EISDIR) makes bash fail the command WITHOUT
+## applying the '!', so the 'if' would skip 'die' and fall through to an empty
+## listing and a dd wipe -- the very silent-strip this guards. '>|' overrides
+## noclobber so writing our own temp file always succeeds; a genuine open failure
+## still yields a non-zero rc and aborts.
 ##
-## FIXME: We aren't capturing or `[ -n ]` guarding the listing anymore, so we
-## need to use a temp file to expose the exit code of cd | find | sort to the
-## parent shell, and should use a flag or similar to indicate whether we
-## created any dirs or copied any files. We should also DELETE (not rewrite!)
-## the comment above that mentions capturing listings.
+## "CDPATH='' cd": with CDPATH set (e.g. '.') and a relative TMPDIR, 'cd' prints
+## the resolved path to stdout, which '>|file' would capture and prepend to the
+## first NUL record. Clearing CDPATH for the cd keeps the listing clean.
+##
+## NUL-delimited so a name with a leading/trailing space or newline survives
+## verbatim into mmd/mcopy; an empty listing yields zero iterations (a flat FAT
+## legitimately has no subdirectories).
+dir_list_rc=0
+( CDPATH='' cd -- "${staging}" && find . -mindepth 1 -type d -print0 | LC_ALL=C sort -z ) >|"${dir_list}" || dir_list_rc=$?
+if [ "${dir_list_rc}" -ne 0 ]; then
+   die 1 "failed to enumerate directories under the staging tree; refusing to overwrite ${fat_device}."
+fi
+file_list_rc=0
+( CDPATH='' cd -- "${staging}" && find . -mindepth 1 -type f -print0 | LC_ALL=C sort -z ) >|"${file_list}" || file_list_rc=$?
+if [ "${file_list_rc}" -ne 0 ]; then
+   die 1 "failed to enumerate files under the staging tree; refusing to overwrite ${fat_device}."
+fi
+
 while IFS= read -r -d '' directory; do
    mmd -i "${fresh_image}" "::${directory#./}"
-done < <( cd -- "${staging}" && find . -mindepth 1 -type d -print0 | LC_ALL=C sort -z )
+done <"${dir_list}"
 
 while IFS= read -r -d '' file; do
    touch --date="@${SOURCE_DATE_EPOCH}" -- "${staging}/${file#./}"
    mcopy -i "${fresh_image}" -m "${staging}/${file#./}" "::${file#./}"
-done < <( cd -- "${staging}" && find . -mindepth 1 -type f -print0 | LC_ALL=C sort -z )
+done <"${file_list}"
 
 ## Overwrite the partition with the deterministic image. conv=notrunc so a file
 ## target keeps its size; the image is exactly the partition size regardless.

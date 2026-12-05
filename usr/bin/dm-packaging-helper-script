@@ -1,16 +1,7 @@
-#!/bin/bash
+#!/bin/bash -e
 
 ## Copyright (C) 2012 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
-
-set -x
-set -o errexit
-set -o nounset
-set -o pipefail
-set -o errtrace
-shopt -s inherit_errexit
-shopt -s shift_verbose
-export LC_ALL=C
 
 true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
 
@@ -29,16 +20,42 @@ else
    derivative_maker_source_code_dir="$(cd -- "${MYDIR}" && cd -- "../../../../../" && pwd)"
 fi
 
-## required by: make-helper-one.bsh
-cd -- "${derivative_maker_source_code_dir}"
+## Overridable dep bases: unset -> the derivative-maker superproject layout (production,
+## byte-identical). A standalone consumer-CI checkout (no superproject) points
+## HELPER_SCRIPTS_PATH / GENMKFILE_PATH at its sibling checkouts so the source-able deps
+## resolve without the packages/kicksecure/<pkg> join.
+helper_scripts_source_dir="${HELPER_SCRIPTS_PATH:-${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts}/usr/libexec/helper-scripts"
+genmkfile_source_dir="${GENMKFILE_PATH:-${derivative_maker_source_code_dir}/packages/kicksecure/genmkfile}/usr/share/genmkfile"
 
-source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/get_colors.sh"
-source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/has.bsh"
-source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/log_run_die.sh"
-source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/git.sh"
-source "${derivative_maker_source_code_dir}/packages/kicksecure/helper-scripts/usr/libexec/helper-scripts/parallel.bsh"
-source "${derivative_maker_source_code_dir}/packages/kicksecure/genmkfile/usr/share/genmkfile/make-helper-one.bsh"
+source "${helper_scripts_source_dir}/get_colors.sh"
+source "${helper_scripts_source_dir}/has.bsh"
+source "${helper_scripts_source_dir}/log_run_die.sh"
+source "${helper_scripts_source_dir}/git.sh"
+source "${helper_scripts_source_dir}/parallel.bsh"
+source "${genmkfile_source_dir}/make-helper-one.bsh"
 source "${MYDIR}/../libexec/developer-meta-files/spdx-reuse.bsh"
+
+## provides was_executed -- source-able guard so a dist-ai test can source this file
+## and call its functions without auto-running it. Guard on the POSTCONDITION (function
+## defined), not the source exit status.
+source "${helper_scripts_source_dir}/check_runtime.bsh" || true
+if ! declare -F was_executed >/dev/null; then
+   printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+   exit 1
+fi
+
+## Strict mode on the EXECUTED path only (was_executed) so a dist-ai test that SOURCES
+## this file does not inherit it. Guards the remaining top-level setup below (which a
+## bare '#!/bin/bash -e' shebang does not cover under 'bash script'); main() re-asserts
+## strict for a direct main() caller.
+if was_executed "${BASH_SOURCE[0]}"; then
+   set -o errexit
+   set -o nounset
+   set -o pipefail
+   set -o errtrace
+   shopt -s inherit_errexit
+   shopt -s shift_verbose
+fi
 
 log_level=info
 
@@ -46,16 +63,27 @@ canonical_workflows_dir="${derivative_maker_source_code_dir}/packages/kicksecure
 canonical_dependabot_yml="${derivative_maker_source_code_dir}/packages/kicksecure/developer-meta-files/consumer-templates/.github/dependabot.yml"
 
 [ -v DM_GITHUB_DEV ] || DM_GITHUB_DEV='github-adrelanos'
-## TODO
+## REMINDER: GitLab dev push intentionally disabled (empty). Re-enable by
+## restoring the 'gitlab-adrelanos' default below once a GitLab dev mirror exists.
 #[ -v DM_GITLAB_DEV ] || DM_GITLAB_DEV='gitlab-adrelanos'
 DM_GITLAB_DEV=''
-## TODO
 [ -v DM_GITHUB_MIRROR ] || DM_GITHUB_MIRROR='org-ai-assisted'
 DM_GITHUB_MIRROR=''
 
 ## ArrayBolt3 (fetch-only) is intentionally excluded.
 [ -v DM_PUSH_REMOTES_UNIVERSE ] || DM_PUSH_REMOTES_UNIVERSE=( github-kicksecure github-whonix "${DM_GITHUB_MIRROR}" "${DM_GITHUB_DEV}" "${DM_GITLAB_DEV}")
 [ -v DM_PUSH_BRANCHES_UNIVERSE ] || DM_PUSH_BRANCHES_UNIVERSE=( main master trixie )
+
+## Branch universe for the mirror-only AI push path
+## (pkg_git_push_atomic_mirror). Carries 'ai' -- the AI model's work branch --
+## in ADDITION to the shared universe.
+## 'ai' is DELIBERATELY absent from DM_PUSH_BRANCHES_UNIVERSE above: the
+## all-remotes path (internal_git_push_atomic_all_remotes) fans out to EVERY
+## remote in DM_PUSH_REMOTES_UNIVERSE, which includes the real upstreams
+## (github-kicksecure / github-whonix); the 'ai' branch must never reach them.
+## pkg_git_push_atomic_mirror pushes only to the bot mirror org (validated by
+## push url), so mirroring 'ai' there is exactly that path's purpose.
+[ -v DM_AI_PUSH_BRANCHES_UNIVERSE ] || DM_AI_PUSH_BRANCHES_UNIVERSE=( ai "${DM_PUSH_BRANCHES_UNIVERSE[@]}" )
 
 ## BEGIN Initialization functions {
 
@@ -511,6 +539,33 @@ is_changelog_bump_commit() {
    [ "$(git log --format=%s -1)" = 'bumped changelog version' ]
 }
 
+## True when a 'git remote add/set-url/rm' would have NO effect -- the remote is already at
+## that url, already present, or already absent. Lets dry_run_or_run skip the fork so
+## pkg_git_remotes_add re-runs cheaply over ~60 repos when the remotes already match (e.g.
+## dm-tidy's phase-1 ensure, which otherwise re-sets every remote on every run -- a free
+## speedup, and it no longer errors on the already-removed 'origin').
+git_remote_is_noop() {
+   [ "$1" = "git" ] && [ "$2" = "remote" ] || return 1
+   case "$3" in
+      set-url)
+         ## Compare the RAW stored url ('git config'), NOT 'git remote get-url':
+         ## get-url expands url.*.insteadOf (this env rewrites github https->ssh),
+         ## while set-url writes the literal. An alias that expands to $5 would
+         ## otherwise skip the write, leaving the stored alias in place.
+         [ "$(git config --get "remote.$4.url" 2>/dev/null)" = "$5" ]
+         ;;
+      add)
+         git remote get-url -- "$4" >/dev/null 2>&1
+         ;;
+      rm|remove)
+         ! git remote get-url -- "$4" >/dev/null 2>&1
+         ;;
+      *)
+         return 1
+         ;;
+   esac
+}
+
 dry_run_or_run() {
    if [ "${batch_meta_dry_run}" = "true" ]; then
       ## WOULD goes to stderr so it survives `>/dev/null` on the
@@ -525,6 +580,8 @@ dry_run_or_run() {
       [ -p /dev/stdin ] && cat >/dev/null
       return 0
    fi
+   ## Skip a git-remote write whose effect is already present (idempotent, cheap re-runs).
+   git_remote_is_noop "$@" && return 0
    "$@"
 }
 
@@ -626,12 +683,15 @@ internal_git_known_push_remotes() {
 internal_git_verify_ref() {
    local ref
    ref="$1"
+   ## --no-replace-objects: a 'git replace' ref would otherwise make verify
+   ## inspect a SUBSTITUTE object while the push sends the real tip SHA, so the
+   ## signature check must resolve the same object the push does.
    case "${ref}" in
       refs/heads/*)
-         log_run_silent_if_success git verify-commit "${ref}^{commit}"
+         log_run_silent_if_success git --no-replace-objects verify-commit "${ref}^{commit}"
          ;;
       refs/tags/*)
-         log_run_silent_if_success git verify-tag "${ref}"
+         log_run_silent_if_success git --no-replace-objects verify-tag "${ref}"
          ;;
       *)
          die 1 "${FUNCNAME[0]}: unknown ref namespace: '${ref}'"
@@ -2017,15 +2077,13 @@ pkg_git_push_atomic() {
    internal_git_push_atomic_all_remotes
 }
 
-## Like pkg_git_push_atomic but for the AI model, which has no signing key
-## yet: pushes the package's branches WITHOUT Git signature verification and
-## WITHOUT requiring a tag at the branch tip, so work-in-progress dev commits
-## can be mirrored.
-## TODO: remove once the AI model has a signing key and can use
-## pkg_git_push_atomic.
-pkg_git_push_atomic_unsigned() {
-   local branch mirror_url
-   local -a existing_branches refspecs
+## Push the AI model's branch universe to the bot mirror ONLY. Verifies each
+## pushed branch tip's commit signature, but -- unlike pkg_git_push_atomic --
+## does NOT require a release tag at the tip, so untagged work-in-progress dev
+## commits can be mirrored.
+pkg_git_push_atomic_mirror() {
+   local branch mirror_url mirror_repo
+   local -a existing_branches refspecs push_urls
 
    ## The skip path never pushes, so it must not depend on the mirror config.
    if [ "${batch_current_package_reponame:-}" = 'derivative-maker' ]; then
@@ -2034,44 +2092,96 @@ pkg_git_push_atomic_unsigned() {
    fi
 
    ## The bot mirror org must be defined; never fall back to an empty or
-   ## implicit push target on the unsigned path.
+   ## implicit push target on the mirror path.
    if [ -z "${DM_GITHUB_MIRROR:-}" ]; then
-      die 1 "${FUNCNAME[0]}: DM_GITHUB_MIRROR (bot mirror org) is not defined; refusing unsigned push."
+      die 1 "${FUNCNAME[0]}: DM_GITHUB_MIRROR (bot mirror org) is not defined; refusing push."
    fi
-
-   ## Whitelist: the bot mirror org is the only allowed unsigned-push target.
-   ## Validate by URL, not just by remote name -- a remote that carries the
-   ## mirror name but was re-pointed at a dev or production repo must not
-   ## receive unsigned commits.
-   mirror_url="$(git remote get-url -- "${DM_GITHUB_MIRROR}" 2>/dev/null)" || mirror_url=''
-   if [ -z "${mirror_url}" ]; then
-      die 1 "mirror remote '${DM_GITHUB_MIRROR}' not configured locally; nothing to push (run pkg_git_remotes_add)"
-   fi
-   case "${mirror_url}" in
-      *"github.com:${DM_GITHUB_MIRROR}/"*|*"github.com/${DM_GITHUB_MIRROR}/"*)
-         true "mirror remote URL verified: '${mirror_url}'"
-         ;;
-      *)
-         die 1 "${FUNCNAME[0]}: remote '${DM_GITHUB_MIRROR}' points at '${mirror_url}', not the bot mirror org on github.com; refusing unsigned push."
+   ## The org name is interpolated into the url prefix below, so it must itself
+   ## be a single clean path component -- otherwise a '/' or '..' in it would
+   ## defeat the single-repo-component check and the prefix anchoring.
+   case "${DM_GITHUB_MIRROR}" in
+      '' | '.' | '..' | *[!A-Za-z0-9._-]*)
+         die 1 "${FUNCNAME[0]}: DM_GITHUB_MIRROR (bot mirror org) '${DM_GITHUB_MIRROR}' is not a single org path component; refusing push."
          ;;
    esac
 
+   ## Whitelist: the bot mirror org is the only allowed target for this path.
+   ## Validate the EFFECTIVE PUSH url(s) -- not the fetch url -- because the push
+   ## is what reaches the network: a remote re-pointed via 'set-url --push', or an
+   ## added second push url, would otherwise slip past a fetch-url check and
+   ## misdirect the mirror push. A remote may carry several push urls; EVERY one
+   ## must be the bot mirror org on github.com.
+   mapfile -t push_urls < <(git remote get-url --push --all -- "${DM_GITHUB_MIRROR}" 2>/dev/null)
+   if [ "${#push_urls[@]}" -eq 0 ]; then
+      die 1 "${FUNCNAME[0]}: mirror remote '${DM_GITHUB_MIRROR}' has no push url configured; nothing to push (run pkg_git_remotes_add)"
+   fi
+   for mirror_url in "${push_urls[@]}"; do
+      ## Step 1: host + mirror-org prefix, START-ANCHORED per known-good url form
+      ## (so github.com appearing only inside a path cannot satisfy the check),
+      ## then take the remainder after '<org>/'.
+      case "${mirror_url}" in
+         "git@github.com:${DM_GITHUB_MIRROR}/"*)
+            mirror_repo="${mirror_url#git@github.com:"${DM_GITHUB_MIRROR}"/}"
+            ;;
+         "https://github.com/${DM_GITHUB_MIRROR}/"*)
+            mirror_repo="${mirror_url#https://github.com/"${DM_GITHUB_MIRROR}"/}"
+            ;;
+         "ssh://git@github.com/${DM_GITHUB_MIRROR}/"*)
+            mirror_repo="${mirror_url#ssh://git@github.com/"${DM_GITHUB_MIRROR}"/}"
+            ;;
+         *)
+            die 1 "${FUNCNAME[0]}: remote '${DM_GITHUB_MIRROR}' push url '${mirror_url}' is not the bot mirror org on github.com; refusing push."
+            ;;
+      esac
+      ## Step 2: the remainder must be ONE clean repo component. git/libcurl
+      ## normalizes a '..' / '%2e%2e' dot-segment AFTER this check and would then
+      ## reach another org, so reject any extra path ('/'), any '%', an empty
+      ## name, or a bare '.'/'..'. The ASCII allowlist is fail-closed (a
+      ## non-ASCII name is rejected, which no real github repo needs).
+      case "${mirror_repo}" in
+         '' | '.' | '..' | *[!A-Za-z0-9._-]*)
+            die 1 "${FUNCNAME[0]}: remote '${DM_GITHUB_MIRROR}' push url '${mirror_url}' does not resolve to a single mirror-org repo; refusing push."
+            ;;
+      esac
+      true "mirror push url verified: '${mirror_url}'"
+   done
+
    existing_branches=()
-   for branch in "${DM_PUSH_BRANCHES_UNIVERSE[@]}"; do
+   for branch in "${DM_AI_PUSH_BRANCHES_UNIVERSE[@]}"; do
       git show-ref --verify --quiet -- "refs/heads/${branch}" \
          && existing_branches+=( "${branch}" )
    done
    if [ "${#existing_branches[@]}" -eq 0 ]; then
-      log notice "none of (${DM_PUSH_BRANCHES_UNIVERSE[*]}) exist locally; nothing to push"
+      log notice "none of (${DM_AI_PUSH_BRANCHES_UNIVERSE[*]}) exist locally; nothing to push"
       return 0
    fi
+
+   ## Verify each pushed branch tip's commit signature (no tag required). Fail
+   ## CLOSED explicitly -- internal_git_verify_ref only RETURNS non-zero, and a
+   ## caller invoking this function in an 'if'/'||' context (or sourcing it
+   ## without errexit) would otherwise push an unverified tip.
+   for branch in "${existing_branches[@]}"; do
+      internal_git_verify_ref "refs/heads/${branch}" \
+         || die 1 "${FUNCNAME[0]}: commit signature verification failed for 'refs/heads/${branch}'; refusing push."
+   done
 
    refspecs=()
    for branch in "${existing_branches[@]}"; do
       refspecs+=( "refs/heads/${branch}:refs/heads/${branch}" )
    done
 
-   dry_run_or_run git push --atomic --porcelain -- "${DM_GITHUB_MIRROR}" "${refspecs[@]}"
+   ## Push EXACTLY the verified branch refspecs, to EXACTLY the validated url,
+   ## nothing implicit:
+   ##  - http.followRedirects=false: an HTTPS push follows a server 301/302 by
+   ##    default (github auto-redirects a transferred/renamed repo), which would
+   ##    land the push outside the validated org; fail closed instead.
+   ##  - --no-follow-tags: no ambient 'push.followTags' dragging an unverified tag.
+   ##  - --recurse-submodules=no: no 'push.recurseSubmodules=on-demand' pushing a
+   ##    submodule commit to an unvalidated submodule remote.
+   ## Together these make the mirror-only, tagless, branch-only intent independent
+   ## of the caller's gitconfig and of server-side redirects.
+   dry_run_or_run git -c http.followRedirects=false push --atomic --porcelain \
+      --no-follow-tags --recurse-submodules=no -- "${DM_GITHUB_MIRROR}" "${refspecs[@]}"
 }
 
 ## Checks out the changelog.upstream file of all repos.
@@ -2648,6 +2758,13 @@ pkg_need_version_bump_show() {
       return 0
    fi
 
+   ## Export on BOTH the forced and non-forced paths: dm-reprepro-wrapper reads
+   ## derivative_repository_name from env, AND the downstream pkg_sbom_archive hook
+   ## expands it. The forced path skips the else-branch below, so setting it only
+   ## there left it unset on a forced bump -> pkg_sbom_archive aborts under 'nounset'
+   ## AFTER the package is already built and published.
+   export derivative_repository_name="${batch_current_project_name,,}"
+
    ## Forced bump: skip the reprepro query entirely and fall straight
    ## through to the bump+build pipeline. The bump-already-done guard
    ## in pkg_upstream_and_debian_changelog_bump is also force-aware,
@@ -2658,9 +2775,6 @@ pkg_need_version_bump_show() {
    else
       changelog_version="$(dpkg-parsechangelog --show-field Version)"
       source_pkg="$(dpkg-parsechangelog --show-field Source)"
-
-      ## dm-reprepro-wrapper reads derivative_repository_name from env.
-      export derivative_repository_name="${batch_current_project_name,,}"
 
       repo_query_output="$(dm-reprepro-wrapper --architecture source list "${dist_build_apt_codename}" "${source_pkg}" 2>/dev/null || true)"
       ## Example repo_query_output:
@@ -2808,10 +2922,16 @@ pkg_sbom_archive() {
       return 0
    fi
 
+   ## Resolved SBOMs live in their OWN local git repo (default ~/sourcesown/dist-sbom),
+   ## NOT beside the .deb in the reprepro pool: reprepro owns pool/ and dists/ exclusively
+   ## and would reject or clobber foreign files dropped there, and debsbom reads only the
+   ## dists/ index (sbom_archive_apt_root symlinks Release + binary-*/Packages), so pool/
+   ## is never touched. The .deb files themselves are never git-tracked -- only the
+   ## resolved *.cdx.json, committed by sbom_archive_commit.
    archive_dir="${dist_sbom_archive_dir:-${HOME}/sourcesown/dist-sbom}"
    repo_dir="${dist_apt_repository_folder:-${local_apt_repository_base:-/srv/derivative-maker${dist_build_slot:+/${dist_build_slot}}}/aptrepo_local/${derivative_repository_name}}"
 
-   "${MYDIR}/dm-sbom-archive" "${repo_dir}" "${archive_dir}" "${derivative_repository_name}"
+   "${MYDIR}/dm-sbom-archive" "${repo_dir}" "${archive_dir}"
 }
 
 ## For all packages that have modifications since the last changelog bump:
@@ -2861,7 +2981,8 @@ pkg_need_version_bump_and_pkg_build_and_reprepro_add() {
 
    true "INFO: ${FUNCNAME[0]}: needs version bump: ${batch_current_package_reponame}"
 
-   ## TODO
+   ## REMINDER: automatic README (re)generation is wired here but disabled;
+   ## pkg_readme_creator_do / pkg_readme_creator_commit implement it.
    #pkg_readme_creator_do
    #pkg_readme_creator_commit
 
@@ -2885,7 +3006,12 @@ pkg_need_version_bump_and_pkg_build_and_reprepro_add() {
    dry_run_or_run genmkfile deb-pkg
    dry_run_or_run genmkfile reprepro-remove
    dry_run_or_run genmkfile reprepro-add
-   dry_run_or_run pkg_sbom_archive
+   ## Best-effort SBOM hook: a failure (e.g. unwritable archive dir) must NOT abort
+   ## the batch under errexit after the package is already published. Warn and
+   ## continue to deb-cleanup and the rest of the batch; the standalone archiver
+   ## keeps its nonzero status for separate diagnosis.
+   dry_run_or_run pkg_sbom_archive \
+      || log warn "pkg_sbom_archive failed (best-effort SBOM archive); continuing to deb-cleanup."
    dry_run_or_run genmkfile deb-cleanup
 
    return 0
@@ -3209,8 +3335,29 @@ verify_release_tags() {
 }
 
 main() {
+   ## Strict mode lives here (not column 0) so the file is source-able; the whole
+   ## run is still strict + xtrace-traced, same as before.
+   set -x
+   set -o errexit
+   set -o nounset
+   set -o pipefail
+   set -o errtrace
+   shopt -s inherit_errexit
+   shopt -s shift_verbose
+   export LC_ALL=C
+
    local post_run_hook repo_path
 
+   ## Init runs inside main (not column 0) so it executes only on run, not on a test's
+   ## source, under strict mode. cd into the tree here (was a top-level call): nothing at
+   ## source time needs it, and sourcing must not change a test's working directory.
+   cd -- "${derivative_maker_source_code_dir}"
+   ## parse_args once, before check_prerequisites reads parsed_dry_run -- the formerly
+   ## redundant parse_args calls (in check_prerequisites and here) are consolidated.
+   parse_args "$@"
+   check_prerequisites
+   prepare_system
+   show_debug_variable_info
    batch_meta_dry_run="${parsed_dry_run}"
    if [ "${batch_meta_dry_run}" = "true" ]; then
       ## function 'log_run' honors variable '$dry_run_skip_commands'
@@ -3337,11 +3484,14 @@ declare -A -g git_pid_label=()
 declare -A -g merge_file_reset_list=()
 post_run_hook_list=( 'wait_for_git_processes' )
 
-## Initialization and launch
-parse_args "$@"
-check_prerequisites
-prepare_system
-show_debug_variable_info
-main "$@"
-
-true "END: $0"
+## Only auto-run when executed, not when sourced (dist-ai tests source this file).
+if was_executed "${BASH_SOURCE[0]}"; then
+   ## Single-instance per user (lockfile.sh self-lock, exit 75 if already held):
+   ## serialize concurrent batch runs so the signature-check-then-push in
+   ## pkg_git_push_atomic_mirror cannot race a second instance advancing a branch
+   ## between the verify and the push. Sourced here (executed path only) so a
+   ## dist-ai test that sources this file does not re-exec under flock.
+   source "${helper_scripts_source_dir}/lockfile.sh"
+   main "$@"
+   true "END: $0"
+fi

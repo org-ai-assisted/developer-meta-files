@@ -140,8 +140,9 @@ Usage (one mode flag is required - no implicit default):
   dm-github-org-policy --help
 
 The source orgs are commented out of the ORGS array pending an admin
-token, so their policy is DECLARATIVE: --audit measures it under
-ORGS_OVERRIDE, --apply cannot reach it.
+token, so their policy is DECLARATIVE in the default scope: --audit
+measures it under ORGS_OVERRIDE, and --apply reaches it only if
+ORGS_OVERRIDE includes it (ORGS_OVERRIDE feeds ORGS for every mode).
 
 Run 'dm-github-org-policy --policy-dump' for the full table of what
 gets applied (bodies, endpoints, methods, labels, SOURCE vs MIRROR

@@ -52,3 +52,8 @@ dist-ai-tests:
   ## HELPER_SCRIPTS_PATH; check that repo out so the suites run instead of
   ## skipping.
   helper-scripts: true
+  ## The source-based developer-meta-files-tests source dm-packaging-helper-script,
+  ## which sources genmkfile's make-helper-one.bsh (via GENMKFILE_PATH, else the
+  ## superproject layout); check genmkfile out so that top-level source resolves in
+  ## the standalone consumer checkout instead of aborting the test.
+  genmkfile: true

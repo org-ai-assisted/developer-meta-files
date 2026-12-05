@@ -63,7 +63,7 @@
 ##     contents: read
 ##   jobs:
 ##     scorecard:
-##       uses: Kicksecure/developer-meta-files/.github/workflows/scorecard.yml@master
+##       uses: Kicksecure/developer-meta-files/.github/workflows/scorecard.yml@ai
 ##       permissions:
 ##         security-events: write
 ##         contents: read
