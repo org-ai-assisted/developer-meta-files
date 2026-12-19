@@ -2,11 +2,12 @@
 
 ## Introduction
 
-Two threat models cover code in this org. They have **different
-trust roots and different goals**, so a property that holds for one
-does not automatically hold for the other. This file documents
-both and sketches when each applies; the production-code threat
-model has a fuller deep dive in derivative-maker.
+Three threat models cover code in this org. A and B have **different
+trust roots and different goals** for REMOTE bytes, so a property that
+holds for one does not hold for the other; they are mutually exclusive
+per codepath. C is an ORTHOGONAL local-privilege / confinement axis
+that can apply on top of either. This file documents all three; the
+production-code model (B) has a fuller deep dive in derivative-maker.
 
 The split exists because:
 
@@ -19,7 +20,7 @@ The split exists because:
   github.com is a transport, not a trust root; only Sequoia (`sq`)
   digital software signatures over upstream tags count.
 
-The rest of this file develops both threat models, then lists the
+The rest of this file develops the three threat models, then lists the
 shared code conventions (untrusted-input handling, things we don't
 carry in-tree).
 
@@ -86,6 +87,82 @@ side, see:
 
 * [`derivative-maker/agents/security.md`](https://github.com/Kicksecure/derivative-maker/blob/master/agents/security.md)
 * [`derivative-maker/agents/git_sanity_test_security.md`](https://github.com/Kicksecure/derivative-maker/blob/master/agents/git_sanity_test_security.md).
+
+## Threat model C: local privilege / confinement boundary
+
+Orthogonal to A/B (which fix the trust root for REMOTE bytes). C governs a
+LOCAL attacker and applies to any code -- CI tooling, production build, or
+sandboxed tooling -- running with a privilege or confinement boundary between
+principals. Its purpose is to STOP the treadmill of hardening against
+unrealistic same-principal "attacks."
+
+**Principal** = the (account, confinement-domain) pair. A bubblewrap- or
+AppArmor-confined process (or one dropped to a restricted account) is a
+DIFFERENT principal from an unconfined one at the same UID -- it holds reduced
+rights, so a channel between them crosses a boundary.
+
+**The criterion (decides in/out of scope):**
+
+- **Same principal, full rights -> OUT of scope.** An env var, symlink, or file
+  race performed AS the account the code runs as AND within its confinement
+  domain, holding full rights, is not a threat: that principal already has code
+  execution, so there is nothing to protect. An app resisting a "fully-malicious
+  env" set by its own user protects nothing -- that is the treadmill. (Stated
+  for the filesystem under Threat model A; it generalizes.)
+- **Gaining a principal/capability you do NOT hold -> IN scope.** The same
+  technique is real when abusing it yields what the attacker lacked:
+  - **vertical** -- unprivileged -> root (classic LPE);
+  - **lateral** -- one non-root account -> another (e.g. `user` -> `sdwdate`);
+  - **confinement escape** -- out of an AppArmor profile, a bubblewrap
+    namespace, or a privilege-dropped account (TB-Updater-style). A confined
+    process holds REDUCED rights, so breaking out grants capability.
+
+**Env vars / PATH.** Trust the env only at a crossing you have CONFIRMED scrubs
+it -- bubblewrap `--clearenv`, `setpriv --reset-env`, or an env-scrubbing
+AppArmor exec mode (capital `Px`/`Cx`/`Ux`, NOT lowercase `px`/`cx`/`ux` or
+inherit `ix`). Where the crossing scrubs and policy rides argv, the
+confined/dropped principal's env is trusted by construction -- do not re-harden
+it. Where it does NOT scrub, the surviving env is lower-principal-controlled and
+IN scope -- but the two elevations differ. `sudo` RESETS the env (`env_reset` +
+`secure_path`): only a whitelist survives (`TERM`/`LANG`/`LC_*`/`DISPLAY`) and
+`SUDO_USER`/`SUDO_UID`/`SUDO_GID` are SET from the real invoking identity -- so
+validate those survivors and never trust `SUDO_USER` as authorization (the
+`trust-sudo-user` class), but do NOT assume the caller's general env passed
+through. A setuid binary, a wrapper that skips `setpriv --reset-env`, or systemd
+`PassEnvironment=`/`Environment=` instead INHERITS the caller's env, so
+`BASH_ENV`/`ENV`/`LD_*` survive and are in scope (the `path-hijack` class). Tool lookup is
+bare-name against a trusted same-principal PATH; PATH integrity within one
+principal is an operator responsibility (see Threat model A).
+
+**Symlinks.** A same-principal symlink is out of scope. A symlink planted by a
+principal the FOLLOWING side does not fully trust -- a lower principal (vertical
+LPE), a peer account (lateral), or a confined one -- is in scope: refuse it.
+`O_NOFOLLOW` guards only the leaf, so walk the path component-wise; a privileged
+or cross-account `mkdir --parents` follows a planted PARENT, so create-as-owner
+(e.g. `runuser`) instead.
+
+**Shared files / IPC (socket, FIFO, status file, EnvironmentFile).** A channel
+is in scope when one end is a principal the other does not fully trust -- across
+a user account OR a confinement boundary, INCLUDING a confined writer feeding a
+full-rights reader at the SAME UID (a confinement escape). Validate on the
+trusting (reading) side: parser + authorizer + charset. Only a channel whose
+both ends are the same principal (same account, same confinement domain, full
+rights) is out of scope.
+
+**TOCTOU / races.** In scope only when the race crosses a principal (e.g. a
+lower account swapping a file staged for a root install). An acceptance must
+cite a real mitigation (a trusted window, a root-only staging dir), never "no
+adversary." Atomic create (`install -d -m`, `mkdir --mode=`) closes the
+permission-window class (bash-style-guide R-172/R-173).
+
+**Exploitability is a human verdict, not a tool claim.** The `dm-root-lpe-audit`
+/ `lpe_sinks.py` scanner EMITS candidates by category (`symlink-follow`,
+`untrusted-source-eval` HIGH; `home-recursive-write`, `trust-sudo-user`,
+`tmp-race`, `world-writable-perms`, `path-hijack` MEDIUM; `root-write-user-path`
+LOW); reachability is a per-candidate review call.
+
+Setuid / `NoNewPrivileges` interactions:
+see [`systemd-wx-hardening.md`](systemd-wx-hardening.md).
 
 ## Comparison at a glance
 

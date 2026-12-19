@@ -30,7 +30,11 @@ if ! declare -F was_executed >/dev/null; then
    exit 1
 fi
 
-grep_find_unicode_wrapper="${HELPER_SCRIPTS_PATH}/usr/bin/grep-find-unicode-wrapper"
+## run-via-helper-scripts runs an in-tree helper with PATH + PYTHONPATH set from
+## HELPER_SCRIPTS_PATH, so callers need not duplicate that env setup. Reference it
+## by path: it is the bootstrap wrapper, not a PATH-resolved end tool. stcat (a
+## Python helper importing the in-tree 'stdisplay') needs PYTHONPATH; the wrapper
+## supplies it, so a bare 'stcat' here would not resolve its module in a checkout.
 run_via_helper_scripts="${HELPER_SCRIPTS_PATH}/usr/bin/run-via-helper-scripts"
 
 declare -gA symlink_whitelist
@@ -151,7 +155,7 @@ check_unicode() {
    ## --exclude=LICENSE
    ## --exclude=lkrg-openrc.sh
    grep_find_unicode_wrapper_output="$(\
-      "${grep_find_unicode_wrapper}" \
+      "${run_via_helper_scripts}" grep-find-unicode-wrapper \
          --recursive \
          --binary-files=without-match \
          --exclude=control.authcookie \
@@ -331,7 +335,6 @@ main() {
 
    ## Sanity tests.
    test -d "${derivative_maker_source_code_dir}"
-   test -x "${grep_find_unicode_wrapper}"
    test -x "${run_via_helper_scripts}"
 
    ## Need to 'cd' for relative paths.

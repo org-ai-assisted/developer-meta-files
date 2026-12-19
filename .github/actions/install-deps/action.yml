@@ -71,7 +71,6 @@ runs:
         if [ "$(id -u)" -ne 0 ]; then
           sudo_prefix=(sudo --non-interactive --)
         fi
-        export DEBIAN_FRONTEND=noninteractive
         "${sudo_prefix[@]}" apt-get update
         ## Split the space-separated env-string into an array using
         ## the default $IFS (space/tab/newline), then expand with
@@ -83,7 +82,10 @@ runs:
         ## always non-empty here.
         apt_packages=()
         read -r -a apt_packages <<< "$APT_PACKAGES"
-        "${sudo_prefix[@]}" apt-get install --yes --no-install-recommends -- "${apt_packages[@]}"
+        ## DEBIAN_FRONTEND rides the privileged command via env: sudo's env_reset
+        ## drops a plain export before apt-get runs, so a debconf prompt could block.
+        "${sudo_prefix[@]}" env DEBIAN_FRONTEND=noninteractive \
+          apt-get install --yes --no-install-recommends -- "${apt_packages[@]}"
 
     - name: Install genmkfile
       shell: bash

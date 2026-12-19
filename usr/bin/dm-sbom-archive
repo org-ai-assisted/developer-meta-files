@@ -245,14 +245,33 @@ sbom_archive_commit() {
     return 1
   fi
   append-once "${gitignore}" '.dm-sbom-stage.*'
-  git -C "${archive_dir}" add --all
-  if git -C "${archive_dir}" diff --cached --quiet; then
+  ## Stage and commit ONLY this tool's own artifacts: the gitignore plus any flat
+  ## top-level SBOMs. ':(glob)' keeps '*' from crossing '/', so a '.dm-sbom-stage.*/'
+  ## residue subtree and any foreign file are excluded. Never 'add --all', which would
+  ## sweep any unrelated file in the archive checkout into the SBOM commit.
+  ##
+  ## Include the SBOM pathspec only when git ITSELF sees a path it matches -- tracked
+  ## (--cached, so a deleted tracked SBOM still stages its removal) or a non-ignored
+  ## worktree file (--others --exclude-standard, so a top-level '.dm-sbom-stage.*.cdx.json'
+  ## is skipped). An unmatched pathspec is fatal under errexit, so a run that archived no
+  ## SBOM stays a graceful no-op. Gating on git's own pathspec match (not 'find') keeps
+  ## this consistent-by-construction with the 'git add' below.
+  local sbom_matches
+  local -a commit_scope
+  sbom_matches="$(git -C "${archive_dir}" ls-files --cached --others \
+    --exclude-standard -- ':(glob)*.cdx.json')"
+  commit_scope=( .gitignore )
+  if [ -n "${sbom_matches}" ]; then
+    commit_scope+=( ':(glob)*.cdx.json' )
+  fi
+  git -C "${archive_dir}" add -- "${commit_scope[@]}"
+  if git -C "${archive_dir}" diff --cached --quiet -- "${commit_scope[@]}"; then
     return 0
   fi
   git -C "${archive_dir}" \
     -c "user.name=${DEBFULLNAME:-derivative-maker}" \
     -c "user.email=${DEBEMAIL:-dm@local}" \
-    commit --quiet --message "${message}"
+    commit --quiet --message "${message}" -- "${commit_scope[@]}"
 }
 
 ## Archive every binary package of the package in the current directory, then
@@ -260,7 +279,6 @@ sbom_archive_commit() {
 sbom_archive_run() {
   local repo_dir="$1"
   local archive_dir="$2"
-  local src_package_name="$3"
 
   local control_file='debian/control'
   [ -f "${control_file}" ] || return 0
@@ -270,10 +288,11 @@ sbom_archive_run() {
     return 1
   fi
 
-  local codename native_arch package_version source_date_epoch arch_list_str
+  local codename native_arch package_version source_package_name source_date_epoch arch_list_str
   codename="$(sbom_archive_codename "${repo_dir}")"
   native_arch="$(dpkg --print-architecture)"
   package_version="$(dpkg-parsechangelog --show-field Version)"
+  source_package_name="$(dpkg-parsechangelog --show-field Source)"
   source_date_epoch="$(dpkg-parsechangelog --show-field Timestamp)"
   arch_list_str="${make_cross_build_platform_list:-${native_arch}}"
 
@@ -307,7 +326,7 @@ sbom_archive_run() {
   done <<< "${stanza_list_str}"
 
   sbom_archive_commit "${archive_dir}" \
-    "sbom: ${src_package_name} ${package_version}"
+    "sbom: ${source_package_name} ${package_version}"
 }
 
 main() {
@@ -319,8 +338,8 @@ main() {
   shopt -s shift_verbose
   export LC_ALL=C
 
-  if [ "$#" -ne 3 ]; then
-    printf '%s\n' "Usage: ${0##*/} <repo_dir> <archive_dir> <src_package_name>" >&2
+  if [ "$#" -ne 2 ]; then
+    printf '%s\n' "Usage: ${0##*/} <repo_dir> <archive_dir>" >&2
     exit 1
   fi
   sbom_archive_run "$@"

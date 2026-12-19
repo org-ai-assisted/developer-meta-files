@@ -16,6 +16,9 @@ shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
 
+## This could theoretically cause `cd` to print unexpected lines later.
+unset CDPATH
+
 # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/has.bsh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/has.bsh
 # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/log_run_die.sh
@@ -40,9 +43,9 @@ for tool in mkfs.fat mcopy mmd mdir; do
    fi
 done
 
-## mtools must not probe the device geometry: MTOOLS_SKIP_CHECK makes it accept
-## a plain image.
+## May be necessary in some environments for mtools to accept a plain image.
 export MTOOLS_SKIP_CHECK=1
+
 export TZ=UTC
 
 ## No point in exporting MTOOLSRC=/dev/null. mtools overlays the file pointed
@@ -59,8 +62,8 @@ export TZ=UTC
 boot_bytes_le() {
    local offset="$1" count="$2" i out=""
    for (( i = count - 1; i >= 0; i-- )); do
-      out+="$( dd if="${fat_device}" bs=1 skip=$(( offset + i )) count=1 2>/dev/null \
-         | od --address-radix=n --format=x1 | tr -d ' \n' )"
+      out+="$(dd if="${fat_device}" bs=1 skip=$(( offset + i )) count=1 2>/dev/null \
+         | od --address-radix=n --format=x1 | tr -d ' \n')"
    done
    printf '%s' "${out}"
 }
@@ -70,9 +73,9 @@ if [ -b "${fat_device}" ]; then
    if ! has blockdev; then
       die 2 "${fat_device} is a block device but 'blockdev' (util-linux) is missing."
    fi
-   device_size="$( blockdev --getsize64 "${fat_device}" )"
+   device_size="$(blockdev --getsize64 "${fat_device}")"
 else
-   device_size="$( stat --format='%s' "${fat_device}" )"
+   device_size="$(stat --format='%s' "${fat_device}")"
 fi
 if [ "${device_size}" -lt 512 ]; then
    die 1 "${fat_device} is too small to be a FAT partition."
@@ -115,19 +118,21 @@ fi
 
 bytes_per_sector=$(( 16#$( boot_bytes_le 11 2 ) ))
 ## 'mkfs.fat -i' wants the serial number big-endian.
-volume_serial="$( boot_bytes_le 67 4 )"
+volume_serial="$(boot_bytes_le 67 4)"
 ## The volume label is space-padded.
-volume_label="$( dd if="${fat_device}" bs=1 skip=71 count=11 2>/dev/null | tr -d '\000' | sed 's/ *$//' )"
+volume_label="$(dd if="${fat_device}" bs=1 skip=71 count=11 2>/dev/null | tr -d '\000' | sed 's/ *$//')"
 
 if [ "${bytes_per_sector}" -eq 0 ]; then
    die 1 "${fat_device} has an unreadable FAT boot sector."
 fi
 
-staging="$( mktemp --directory )"
-fresh_image="$( mktemp )"
-# shellcheck disable=SC2317  # reached only via the EXIT trap
+staging="$(mktemp --directory)"
+fresh_image="$(mktemp)"
+dir_list_file="$(mktemp)"
+file_list_file="$(mktemp)"
+# shellcheck disable=SC2317
 cleanup() {
-   safe-rm --recursive --force -- "${staging}" "${fresh_image}"
+   safe-rm --recursive --force -- "${staging}" "${fresh_image}" "${dir_list_file}" "${file_list_file}"
 }
 trap cleanup EXIT
 
@@ -152,29 +157,25 @@ mkfs.fat -F 32 \
 ## cluster allocation is a pure function of the (identical) content. Every mtime
 ## is pinned to SOURCE_DATE_EPOCH; mcopy -m preserves it into the FAT directory
 ## entry.
-##
-## Listings captured, NOT fed via '< <( find ... )': a process substitution hides
-## a cd/find failure from errexit, and the loop would then rebuild an EMPTY image
-## that dd overwrites the ESP with -- the same silent-strip failure mode as the
-## extraction listing above. The '[ -n ]' guard keeps an empty set to zero
-## iterations (a flat FAT legitimately has no subdirectories).
-##
-## NUL-delimited: a file/dir name with a leading/trailing space or a newline must
-## survive verbatim into mmd/mcopy.
-##
-## FIXME: We aren't capturing or `[ -n ]` guarding the listing anymore, so we
-## need to use a temp file to expose the exit code of cd | find | sort to the
-## parent shell, and should use a flag or similar to indicate whether we
-## created any dirs or copied any files. We should also DELETE (not rewrite!)
-## the comment above that mentions capturing listings.
+dir_list_rc=0
+( cd -- "${staging}" && find . -mindepth 1 -type d -print0 | LC_ALL=C sort -z ) > "${dir_list_file}" || dir_list_rc=$?
+if [ "${dir_list_rc}" -ne 0 ]; then
+   die 1 "failed to enumerate directories under the staging tree; refusing to overwrite '${fat_device}'."
+fi
+file_list_rc=0
+( cd -- "${staging}" && find . -mindepth 1 -type f -print0 | LC_ALL=C sort -z ) > "${file_list_file}" || file_list_rc=$?
+if [ "${file_list_rc}" -ne 0 ]; then
+   die 1 "failed to enumerate files under the staging tree; refusing to overwrite '${fat_device}'."
+fi
+
 while IFS= read -r -d '' directory; do
    mmd -i "${fresh_image}" "::${directory#./}"
-done < <( cd -- "${staging}" && find . -mindepth 1 -type d -print0 | LC_ALL=C sort -z )
+done < "${dir_list_file}"
 
 while IFS= read -r -d '' file; do
    touch --date="@${SOURCE_DATE_EPOCH}" -- "${staging}/${file#./}"
    mcopy -i "${fresh_image}" -m "${staging}/${file#./}" "::${file#./}"
-done < <( cd -- "${staging}" && find . -mindepth 1 -type f -print0 | LC_ALL=C sort -z )
+done < "${file_list_file}"
 
 ## Overwrite the partition with the deterministic image. conv=notrunc so a file
 ## target keeps its size; the image is exactly the partition size regardless.
