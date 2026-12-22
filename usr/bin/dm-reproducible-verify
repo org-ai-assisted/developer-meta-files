@@ -189,12 +189,16 @@ else
    build_cmd=( "${dm_source_root}/derivative-maker" --flavor "${bi_flavor}" --target "${bi_target}" --arch "${bi_arch}" )
    [ -z "${bi_type}" ]    || [ "${bi_type}" = unknown ]    || build_cmd+=( --type "${bi_type}" )
    [ -z "${bi_freedom}" ] || [ "${bi_freedom}" = unknown ] || build_cmd+=( --freedom "${bi_freedom}" )
-   ## A standalone artifact must be rebuilt standalone, or the rebuild produces a
-   ## different (unified) artifact. Absent/false/unknown (older buildinfo or a
-   ## unified build) -> no flag, the default.
-   if [ "${bi_standalone}" = "true" ]; then
-      build_cmd+=( --standalone true )
-   fi
+   ## Reproduce the recorded standalone setting EXACTLY: pass it explicitly for
+   ## both true and false, so an inherited dist_build_standalone in the verifier's
+   ## environment cannot flip the rebuild (a unified record must rebuild unified
+   ## even when the shell exports dist_build_standalone=true). Absent/unknown (an
+   ## older buildinfo predating the field) -> omit, leaving the build default.
+   case "${bi_standalone}" in
+      true|false)
+         build_cmd+=( --standalone "${bi_standalone}" )
+         ;;
+   esac
    printf '%s\n' "INFO: rebuilding locally: ${build_cmd[*]}" >&2
    "${build_cmd[@]}" || error "local rebuild failed."
 fi
