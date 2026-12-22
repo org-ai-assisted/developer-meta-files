@@ -150,6 +150,7 @@ bi_field() {
    printf '%s' "${line#*: }"
 }
 bi_flavor="$(bi_field Flavor)"
+bi_standalone="$(bi_field Standalone)"
 bi_target="$(bi_field Target)"
 bi_type="$(bi_field Build-Type)"
 bi_arch="$(bi_field Architecture)"
@@ -157,7 +158,7 @@ bi_freedom="$(bi_field Freedom)"
 bi_commit="$(bi_field Source-Commit)"
 
 [ -n "${bi_target}" ] || error "buildinfo has no Target field."
-printf '%s\n' "INFO: verified buildinfo: flavor=${bi_flavor} target=${bi_target} type=${bi_type} arch=${bi_arch} freedom=${bi_freedom} commit=${bi_commit}" >&2
+printf '%s\n' "INFO: verified buildinfo: flavor=${bi_flavor} standalone=${bi_standalone:-false} target=${bi_target} type=${bi_type} arch=${bi_arch} freedom=${bi_freedom} commit=${bi_commit}" >&2
 
 ## Warn if the local source is not at the recorded commit.
 if [ -n "${dm_source_root}" ] && git -C "${dm_source_root}" rev-parse --git-dir >/dev/null 2>&1; then
@@ -188,6 +189,12 @@ else
    build_cmd=( "${dm_source_root}/derivative-maker" --flavor "${bi_flavor}" --target "${bi_target}" --arch "${bi_arch}" )
    [ -z "${bi_type}" ]    || [ "${bi_type}" = unknown ]    || build_cmd+=( --type "${bi_type}" )
    [ -z "${bi_freedom}" ] || [ "${bi_freedom}" = unknown ] || build_cmd+=( --freedom "${bi_freedom}" )
+   ## A standalone artifact must be rebuilt standalone, or the rebuild produces a
+   ## different (unified) artifact. Absent/false/unknown (older buildinfo or a
+   ## unified build) -> no flag, the default.
+   if [ "${bi_standalone}" = "true" ]; then
+      build_cmd+=( --standalone true )
+   fi
    printf '%s\n' "INFO: rebuilding locally: ${build_cmd[*]}" >&2
    "${build_cmd[@]}" || error "local rebuild failed."
 fi

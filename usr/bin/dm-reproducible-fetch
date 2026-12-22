@@ -50,6 +50,9 @@ information.
   --arch ARCH        amd64 | arm64
   --target TARGET    iso | virtualbox | raw | qcow2
   --flavor FLAVOR    kicksecure-{lxqt,cli,debug} | whonix-{cli,lxqt}
+                     (with --standalone true: whonix-{gateway,workstation}-{lxqt,cli})
+  --standalone BOOL  true to address a standalone single-VM Whonix artifact
+                     (e.g. Whonix-Gateway-LXQt) instead of the unified image
   --project DOMAIN   download domain (default: kicksecure.com for kicksecure-*,
                      whonix.org for whonix-*)
   --output-dir DIR   where to place the downloads (default: current dir)
@@ -70,6 +73,7 @@ target=""
 flavor=""
 arch=""
 project=""
+standalone="false"
 
 while [ "$#" -gt 0 ]; do
    case "${1:-}" in
@@ -96,6 +100,18 @@ while [ "$#" -gt 0 ]; do
       --flavor)
          [ "$#" -ge 2 ] || error "--flavor requires a value."
          flavor="$2"
+         shift 2
+         ;;
+      --standalone)
+         [ "$#" -ge 2 ] || error "--standalone requires a value."
+         case "$2" in
+            true|false)
+               standalone="$2"
+               ;;
+            *)
+               error "--standalone only accepts 'true' or 'false'."
+               ;;
+         esac
          shift 2
          ;;
       --arch)
@@ -151,26 +167,48 @@ if [ -n "${version}" ]; then
    [ -n "${target}" ] || error "--version requires --target (see --help)."
    [ -n "${flavor}" ] || error "--version requires --flavor (see --help)."
 
-   case "${flavor}" in
-      kicksecure-lxqt)
-         image_name_base="Kicksecure-LXQt"
-         ;;
-      kicksecure-cli)
-         image_name_base="Kicksecure-CLI"
-         ;;
-      kicksecure-ci-tiny-do-not-use)
-         image_name_base="Kicksecure-CI-Tiny-Do-Not-Use"
-         ;;
-      whonix-cli)
-         image_name_base="Whonix-CLI"
-         ;;
-      whonix-lxqt)
-         image_name_base="Whonix-LXQt"
-         ;;
-      *)
-         error "unsupported --flavor '${flavor}' (see --help)."
-         ;;
-   esac
+   if [ "${standalone}" = "true" ]; then
+      ## Standalone single-VM Whonix artifacts carry a per-VM name
+      ## (${SHORT_VMNAME}-${desktop}), mirroring variables.d/40_version-paths.bsh.
+      case "${flavor}" in
+         whonix-gateway-lxqt)
+            image_name_base="Whonix-Gateway-LXQt"
+            ;;
+         whonix-workstation-lxqt)
+            image_name_base="Whonix-Workstation-LXQt"
+            ;;
+         whonix-gateway-cli)
+            image_name_base="Whonix-Gateway-CLI"
+            ;;
+         whonix-workstation-cli)
+            image_name_base="Whonix-Workstation-CLI"
+            ;;
+         *)
+            error "unsupported --flavor '${flavor}' for --standalone true (expected whonix-{gateway,workstation}-{lxqt,cli})."
+            ;;
+      esac
+   else
+      case "${flavor}" in
+         kicksecure-lxqt)
+            image_name_base="Kicksecure-LXQt"
+            ;;
+         kicksecure-cli)
+            image_name_base="Kicksecure-CLI"
+            ;;
+         kicksecure-ci-tiny-do-not-use)
+            image_name_base="Kicksecure-CI-Tiny-Do-Not-Use"
+            ;;
+         whonix-cli)
+            image_name_base="Whonix-CLI"
+            ;;
+         whonix-lxqt)
+            image_name_base="Whonix-LXQt"
+            ;;
+         *)
+            error "unsupported --flavor '${flavor}' (see --help)."
+            ;;
+      esac
+   fi
 
    ## Default the download domain from the flavor's project when not given.
    if [ -z "${project}" ]; then
