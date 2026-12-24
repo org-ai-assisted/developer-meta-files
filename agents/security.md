@@ -128,17 +128,14 @@ the confined/dropped principal's env trusted by construction; under a PARTIAL
 scrub, even where policy rides argv, check WHICH vars survive and how their
 consumers use them -- do not treat the crossing as fully trusted. Where it does
 NOT scrub, the surviving env is lower-principal-controlled and IN scope -- but
-the two elevations differ. `sudo` RESETS the env (`env_reset`;
-Debian also sets `secure_path`, OFF in sudo's compiled default), but a
-compiled-in `env_keep`/`env_check` whitelist still survives -- BROADER than the
-obvious locale/display vars, including caller-controlled
-`PS1`/`PS2`/`LS_COLORS`/`XAUTHORITY` (a crafted `PS1` reaches an interactive root
-shell). `env_check` only rejects a value containing `/` or `%`, so e.g. `TERM`
-otherwise crosses verbatim -- it is NOT sanitized. Scoped `Defaults` and `SETENV`
-rules widen this further per caller/command, so treat every survivor as
-untrusted and verify against the ACTUAL config (`/etc/sudoers`, `/etc/sudoers.d/*`,
-or root `sudo -U <user> -ll`), never a remembered default -- and
-`SUDO_USER`/`SUDO_UID`/`SUDO_GID` are SET from
+the two elevations differ. `sudo` RESETS the env (`env_reset`),
+but a compiled-in, sudoers-configurable allow-list still crosses -- BROADER than
+the obvious locale/display vars and including caller-controlled values such as
+`PS1` (a crafted `PS1` reaches an interactive root shell); per-rule
+`Defaults`/`SETENV` can widen it further. The exact kept set, and whether a kept
+value is sanitized, are sudo-version- and config-specific -- do NOT assume them;
+treat every surviving var as lower-principal-controlled and IN scope, and confirm
+the kept set against sudo's own docs plus the live configuration. `SUDO_USER`/`SUDO_UID`/`SUDO_GID` are SET from
 the real invoking identity -- so validate those survivors and never trust
 `SUDO_USER` as authorization (the `trust-sudo-user` class), but do NOT assume the
 caller's general env passed through. A setuid binary, a wrapper that skips
