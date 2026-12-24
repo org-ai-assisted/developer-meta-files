@@ -154,6 +154,22 @@ check_unicode() {
    ##      https://forums.whonix.org/t/detecting-malicious-unicode-in-source-code-and-pull-requests/13754
    ## --exclude=LICENSE
    ## --exclude=lkrg-openrc.sh
+   ##
+   ## grep exit-code contract: 0 == match, 1 == no match, >1 == error.
+   ## 'run-via-helper-scripts' forwards the tool's exit code, so a wrapper or
+   ## bootstrap failure that itself exits 1 would be read below as grep's "no
+   ## match" -> a silent PASS (fail-open). Probe the wrapper first with a command
+   ## that CANNOT "find no match"; any non-zero probe means the wrapper itself is
+   ## unusable, so fail closed and the grep rc below is unambiguous.
+   local preflight_rc=0
+   "${run_via_helper_scripts}" true >/dev/null || preflight_rc=$?
+   if [ "${preflight_rc}" -ne 0 ]; then
+      printf '%s\n' "$0: ERROR: run-via-helper-scripts preflight failed (exit ${preflight_rc}); helper-scripts wrapper/tree unusable." >&2
+      ## 69 == EX_UNAVAILABLE (sysexits): wrapper/tree unavailable. Distinct from
+      ## 1 (a real Unicode finding) and >1 (a scan error) so a caller can branch.
+      return 69
+   fi
+
    grep_find_unicode_wrapper_output="$(\
       "${run_via_helper_scripts}" grep-find-unicode-wrapper \
          --recursive \
