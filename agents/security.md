@@ -138,10 +138,15 @@ treat every surviving var as lower-principal-controlled and IN scope, and confir
 the kept set against sudo's own docs plus the live configuration. `SUDO_USER`/`SUDO_UID`/`SUDO_GID` are SET from
 the real invoking identity -- so validate those survivors and never trust
 `SUDO_USER` as authorization (the `trust-sudo-user` class), but do NOT assume the
-caller's general env passed through. A setuid binary, a wrapper that skips
-`setpriv --reset-env`, or systemd `PassEnvironment=`/`Environment=` instead
-INHERITS the caller's env, so
-`BASH_ENV`/`ENV`/`LD_*` survive and are in scope (the `path-hijack` class). Tool lookup is
+caller's general env passed through. It crosses intact only where NOTHING
+scrubbed it -- a wrapper/exec that skips `setpriv --reset-env` with no
+secure-execution -- and there `BASH_ENV`/`ENV`/`LD_*` survive and are in scope
+(the `path-hijack` class). A setuid / AT_SECURE binary is NOT that case: glibc
+secure-execution drops the unsafe set (`LD_*`) and bash in privileged mode
+ignores `BASH_ENV`/`ENV` (other caller vars still cross -- check them). systemd
+is a different source: `Environment=` is fixed in the unit file and
+`PassEnvironment=` imports from the service manager's env, neither from an
+invoking caller. Tool lookup is
 bare-name against a trusted same-principal PATH; PATH integrity within one
 principal is an operator responsibility (see Threat model A).
 
