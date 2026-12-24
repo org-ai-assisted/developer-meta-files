@@ -256,6 +256,12 @@ sbom_archive_commit() {
   ## is skipped). An unmatched pathspec is fatal under errexit, so a run that archived no
   ## SBOM stays a graceful no-op. Gating on git's own pathspec match (not 'find') keeps
   ## this consistent-by-construction with the 'git add' below.
+  ##
+  ## Out of scope (deliberately NOT handled): an ALREADY-STAGED deletion of the LAST
+  ## tracked *.cdx.json leaves no match here, so its removal is not committed. This tool
+  ## never 'git rm's an SBOM, so that state only arises from an interrupted prior run or
+  ## manual staging; an UNSTAGED worktree deletion is already covered via --cached. Not
+  ## worth the extra git-logic complexity -- do not add it.
   local sbom_matches
   local -a commit_scope
   sbom_matches="$(git -C "${archive_dir}" ls-files --cached --others \
