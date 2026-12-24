@@ -118,18 +118,26 @@ rights, so a channel between them crosses a boundary.
     process holds REDUCED rights, so breaking out grants capability.
 
 **Env vars / PATH.** Trust the env only at a crossing you have CONFIRMED scrubs
-it -- bubblewrap `--clearenv`, `setpriv --reset-env`, or an env-scrubbing
-AppArmor exec mode (capital `Px`/`Cx`/`Ux`, NOT lowercase `px`/`cx`/`ux` or
-inherit `ix`). Where the crossing scrubs and policy rides argv, the
-confined/dropped principal's env is trusted by construction -- do not re-harden
-it. Where it does NOT scrub, the surviving env is lower-principal-controlled and
-IN scope -- but the two elevations differ. `sudo` RESETS the env (`env_reset` +
-`secure_path`): only a whitelist survives (`TERM`/`LANG`/`LC_*`/`DISPLAY`) and
-`SUDO_USER`/`SUDO_UID`/`SUDO_GID` are SET from the real invoking identity -- so
-validate those survivors and never trust `SUDO_USER` as authorization (the
-`trust-sudo-user` class), but do NOT assume the caller's general env passed
-through. A setuid binary, a wrapper that skips `setpriv --reset-env`, or systemd
-`PassEnvironment=`/`Environment=` instead INHERITS the caller's env, so
+the variable you rely on, and note that scrubbing strength DIFFERS: bubblewrap
+`--clearenv` clears everything, `setpriv --reset-env` resets to a small set but
+PRESERVES `TERM`, and an env-scrubbing AppArmor exec mode (capital
+`Px`/`Cx`/`Ux`, NOT lowercase `px`/`cx`/`ux` or inherit `ix`) applies only glibc
+secure-execution -- it drops the unsafe set (`LD_*` etc.) but leaves `TERM`,
+`PATH` and arbitrary caller vars intact. Only a full clear (`--clearenv`) makes
+the confined/dropped principal's env trusted by construction; under a PARTIAL
+scrub, even where policy rides argv, check WHICH vars survive and how their
+consumers use them -- do not treat the crossing as fully trusted. Where it does
+NOT scrub, the surviving env is lower-principal-controlled and IN scope -- but
+the two elevations differ. `sudo` RESETS the env (`env_reset` +
+`secure_path`): only a DEFAULT whitelist survives (`TERM`/`LANG`/`LC_*`/`DISPLAY`)
+-- but sudoers is configurable (`env_keep`/`env_check` can preserve more
+caller-controlled vars, `env_reset` can be off), so check the EFFECTIVE policy in
+force, not just this default -- and `SUDO_USER`/`SUDO_UID`/`SUDO_GID` are SET from
+the real invoking identity -- so validate those survivors and never trust
+`SUDO_USER` as authorization (the `trust-sudo-user` class), but do NOT assume the
+caller's general env passed through. A setuid binary, a wrapper that skips
+`setpriv --reset-env`, or systemd `PassEnvironment=`/`Environment=` instead
+INHERITS the caller's env, so
 `BASH_ENV`/`ENV`/`LD_*` survive and are in scope (the `path-hijack` class). Tool lookup is
 bare-name against a trusted same-principal PATH; PATH integrity within one
 principal is an operator responsibility (see Threat model A).
