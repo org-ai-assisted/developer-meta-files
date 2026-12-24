@@ -165,8 +165,10 @@ check_unicode() {
    "${run_via_helper_scripts}" true >/dev/null || preflight_rc=$?
    if [ "${preflight_rc}" -ne 0 ]; then
       printf '%s\n' "$0: ERROR: run-via-helper-scripts preflight failed (exit ${preflight_rc}); helper-scripts wrapper/tree unusable." >&2
-      ## 69 == EX_UNAVAILABLE (sysexits): wrapper/tree unavailable. Distinct from
-      ## 1 (a real Unicode finding) and >1 (a scan error) so a caller can branch.
+      ## 69 == EX_UNAVAILABLE (sysexits): wrapper/tree unavailable -- distinct
+      ## from the 1 check_unicode returns for a real finding OR a scan/filter
+      ## error (both normalized to 1 below), so a caller can tell "could not
+      ## scan" apart from "scanned, and found (or errored)".
       return 69
    fi
 
