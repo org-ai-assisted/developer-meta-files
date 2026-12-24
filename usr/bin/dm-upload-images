@@ -51,6 +51,18 @@ show_files() {
       fi
    fi
 
+   ## Reproducibility sidecars. dm-prepare-release emits '<image>.dm-buildinfo'
+   ## (+ .asc/.sig) ONLY for reproducible image targets (those with a dm target),
+   ## not for installer-dist/windows/source, so the .dm-buildinfo presence marks a
+   ## reproducible image. dm-reproducible-fetch downloads all three, so upload all
+   ## three. The 'test -f' loop below then REQUIRES the signatures (fail closed on
+   ## a partial set).
+   if test -f "${file_name_item}.dm-buildinfo" ; then
+      upload_file_list+=("${file_name_item}.dm-buildinfo")
+      upload_file_list+=("${file_name_item}.dm-buildinfo.asc")
+      upload_file_list+=("${file_name_item}.dm-buildinfo.sig")
+   fi
+
    upload_file_list+=("${file_name_item}.torrent")
    upload_file_list+=("${file_name_item}.torrent.asc")
    upload_file_list+=("${file_name_item}.torrent.sig")
