@@ -292,6 +292,22 @@ jobs:
           # and actionlint's shellcheck pass reports SC2086 anyway.)
           apt-get install --yes --no-install-recommends ${APT_PACKAGES}
 
+      - name: Provision a full-collation UTF-8 locale
+        ## The genmkfile-tests collation canary
+        ## (genmkfile_invoke_name_locale_test.sh) only exercises the
+        ## locale-dependent [A-Za-z] identifier bug under a UTF-8 locale whose
+        ## collation places U+017F inside [A-Za-z] (globasciiranges off). The
+        ## debian:trixie-slim image ships only C / C.UTF-8 / POSIX, so the canary
+        ## would exit 77 (SKIP) -- an UNAUTHORIZED skip that FAILS the run. Generate
+        ## en_US.UTF-8 so the canary (and any other collation-sensitive suite) runs
+        ## for real instead of skipping. The canary auto-selects whichever installed
+        ## UTF-8 locale exposes the bug, so one bug-exposing locale suffices.
+        ## localedef compiles it directly (no /etc/locale.gen edit); apt-get indexes
+        ## are already fresh from the backports setup step above.
+        run: |
+          apt-get install --yes --no-install-recommends locales
+          localedef --inputfile=en_US --charmap=UTF-8 en_US.UTF-8
+
       - name: Install static-analysis CLIs (zizmor, actionlint)
         if: steps.cfg.outputs.static_analysis_tools == 'true'
         ## Neither tool is Debian-packaged, so the apt step above cannot carry
