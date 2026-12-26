@@ -144,9 +144,10 @@ secure-execution -- and there `BASH_ENV`/`ENV`/`LD_*` survive and are in scope
 (the `path-hijack` class). A setuid / AT_SECURE binary is NOT that case: glibc
 secure-execution drops the unsafe set (`LD_*`) and bash in privileged mode
 ignores `BASH_ENV`/`ENV` (other caller vars still cross -- check them). systemd
-is a different source: `Environment=` is fixed in the unit file and
+is a different source: in a unit file `Environment=` is fixed and
 `PassEnvironment=` imports from the service manager's env, neither from an
-invoking caller. Tool lookup is
+invoking caller. A transient unit takes both from its creator
+(`systemd-run --setenv`), so check who may create it. Tool lookup is
 bare-name against a trusted same-principal PATH; PATH integrity within one
 principal is an operator responsibility (see Threat model A).
 
