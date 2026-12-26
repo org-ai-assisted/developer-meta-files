@@ -36,7 +36,7 @@ the trigger schedule + cron slot + a tiny `jobs.<id>.uses:` line.
   contract and the runtime-read mechanism for per-repo parameters.
 - `local-X.yml`: workflow that lives only in the repo it is
   authored for; never propagated. Use this for repo-specific
-  build/test workflows (e.g. `local-firewall-tests.yml` in
+  build/test workflows (e.g. `local-nft-diff.yml` in
   whonix-firewall, `local-test-build.yml` in derivative-maker)
   and for hub-private workflows in `developer-meta-files`
   (`local-org-policy-live-probe.yml`,
