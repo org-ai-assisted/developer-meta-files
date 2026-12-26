@@ -72,9 +72,9 @@ full_path_to_canary_txt="${binary_build_folder_dist}/canary/canary.txt"
 
 cp -- "${dist_developer_meta_files_folder}/misc/canary-template.txt" "${full_path_to_canary_txt}"
 
-proof_of_freshness_output="$(dm-proof-of-freshness-generator 2>&1)"
 ## The output quotes websites. No escape sequence may end up in a signed file.
-printf '%s\n' "${proof_of_freshness_output}" | NO_COLOR=1 stcat | tee --append -- "${full_path_to_canary_txt}"
+## Not stored in a variable, which xtrace would print unfiltered.
+dm-proof-of-freshness-generator 2>&1 | NO_COLOR=1 stcat | tee --append -- "${full_path_to_canary_txt}"
 
 cat -- "${full_path_to_canary_txt}"
 

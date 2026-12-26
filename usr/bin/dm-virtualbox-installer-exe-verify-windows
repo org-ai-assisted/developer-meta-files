@@ -70,8 +70,9 @@ test -r "${selected_file_name}"
 ## derivative-maker/build-steps.d/1400_local-dependencies.)
 verify_output=""
 verify_status=0
-verify_output="$( osslsigncode verify -in "${selected_file_name}" 2>&1 )" || verify_status="$?"
-printf '%s\n' "${verify_output}" | stcat
+## Filtered before it is stored, because xtrace prints the variable.
+verify_output="$( osslsigncode verify -in "${selected_file_name}" 2>&1 | NO_COLOR=1 stcat )" || verify_status="$?"
+printf '%s\n' "${verify_output}"
 
 if [ ! "${verify_status}" = "0" ]; then
    true "$0: first verify failed; retrying with explicitly fetched CRLs."
@@ -110,7 +111,7 @@ if [ ! "${verify_status}" = "0" ]; then
       exit 1
    fi
    true "$0: retrying verification with ${crl_fetched} CRL(s)."
-   osslsigncode verify -CRLfile "${crl_pem_file}" -in "${selected_file_name}" 2>&1 | stcat
+   osslsigncode verify -CRLfile "${crl_pem_file}" -in "${selected_file_name}" 2>&1 | NO_COLOR=1 stcat
    safe-rm --force -- "${crl_pem_file}" "${crl_der_file}"
 fi
 

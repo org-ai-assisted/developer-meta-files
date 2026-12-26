@@ -211,7 +211,7 @@ check_unicode() {
       return 0
    fi
 
-   printf '%s\n' "${filtered_output}" | stcat >&2
+   printf '%s\n' "${filtered_output}" | NO_COLOR=1 stcat >&2
    printf '%s\n' "\
 $0: ERROR: Unicode found!
 
@@ -237,8 +237,11 @@ check_trailing_whitespace() {
       --exclude-dir=.git \
       -- \
       '[[:blank:]]$')" || trailing_rc=$?
+   ## grep can report matches and still fail on another file.
+   if [ -n "${trailing_output}" ]; then
+      printf '%s\n' "${trailing_output}" | NO_COLOR=1 stcat
+   fi
    if [ "${trailing_rc}" -eq 0 ]; then
-      printf '%s\n' "${trailing_output}" | stcat
       printf '%s\n' "$0: ERROR: Trailing whitespaces found!" >&2
       return 1
    elif [ "${trailing_rc}" -gt 1 ]; then
@@ -313,7 +316,7 @@ check_missing_newline() {
    fi
 
    printf '%s\n' "$0: ERROR: Missing newlines at the end of file found! grep_missing_newline_result_filtered:
-${grep_missing_newline_result_filtered[*]}" | stcat
+${grep_missing_newline_result_filtered[*]}" | NO_COLOR=1 stcat
    return 1
 }
 
@@ -331,8 +334,10 @@ check_modelines() {
       --exclude-dir=grml-debootstrap \
       -- \
       "${modeline_regex}")" || modeline_rc=$?
+   if [ -n "${modeline_output}" ]; then
+     printf '%s\n' "${modeline_output}" | NO_COLOR=1 stcat
+   fi
    if [ "${modeline_rc}" -eq 0 ]; then
-     printf '%s\n' "${modeline_output}" | stcat
      printf '%s\n' "$0: ERROR: Vim or Emacs modelines found!" >&2
      return 1
    elif [ "${modeline_rc}" -gt 1 ]; then
