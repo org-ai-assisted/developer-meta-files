@@ -111,17 +111,17 @@ released_mounts=0
 for mount_point in "${nbd_mount_points[@]}"; do
    [ -n "${mount_point}" ] || continue
    if [ "${dry_run}" = "true" ]; then
-      printf '%s\n' "  would umount ${mount_point}"
+      stecho "  would umount ${mount_point}"
       released_mounts=$(( released_mounts + 1 ))
       continue
    fi
    ## No '--lazy', cannot be safely used unless a reboot is imminent. The
    ## caller must kill any processes keeping a mount busy.
    if sudo --non-interactive umount -- "${mount_point}" 2>/dev/null; then
-      printf '%s\n' "  umounted ${mount_point}"
+      stecho "  umounted ${mount_point}"
       released_mounts=$(( released_mounts + 1 ))
    else
-      printf '%s\n' "  FAILED to umount ${mount_point}" >&2
+      stecho "  FAILED to umount ${mount_point}" >&2
       release_failures=$(( release_failures + 1 ))
    fi
 done
