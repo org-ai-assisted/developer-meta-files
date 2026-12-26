@@ -671,8 +671,14 @@ main() {
 
    sanity_tests "$@"
 
-   if [ "${dist_build_type_long}" = "gateway" ]; then
-      true "$0: INFO: Skip, because dist_build_type_long is gateway. Not needed because of unified Whonix-Gateway and Whonix-Workstation images."
+   ## A unified (non-standalone) gateway ships inside the unified
+   ## Whonix-Gateway+Workstation archive, prepared once via the workstation flavor,
+   ## so skip its own release preparation. A --standalone gateway IS its own named
+   ## artifact and must be prepared. The discriminator is dist_build_standalone,
+   ## NOT vm_multiple: vm_multiple is false for EVERY gateway (gateway is never the
+   ## unified-workstation case), so it cannot tell a standalone gateway apart.
+   if [ "${dist_build_type_long}" = "gateway" ] && [ ! "${dist_build_standalone:-false}" = "true" ]; then
+      true "$0: INFO: Skip, because dist_build_type_long is gateway and this is a unified (non-standalone) build. Not needed because of unified Whonix-Gateway and Whonix-Workstation images."
       return 0
    fi
 

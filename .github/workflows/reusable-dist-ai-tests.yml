@@ -65,9 +65,11 @@ on:
         description: >-
           Explicit org-ai-assisted/dist-ai ref to check out. Empty (the default)
           auto-resolves: the same-named COMPANION branch in dist-ai if it exists,
-          else master -- so a coordinated dist-ai (tests) + consumer (behaviour)
-          change travels under one branch name and is tested together (see the
-          resolve-companion-ref action). Set only to force a specific ref.
+          else dist-ai's 'ai' integration line, else master -- so a coordinated
+          dist-ai (tests) + consumer (behaviour) change travels under one branch
+          name and is tested together, and a consumer's master runs against the
+          live 'ai' line, not stale master (see the resolve-companion-ref action).
+          Set only to force a specific ref.
         required: false
         type: string
         default: ''
@@ -146,20 +148,16 @@ jobs:
           path: component
           persist-credentials: false
 
-      - name: Resolve dist-ai ref (companion branch, else master)
+      - name: Resolve dist-ai ref (same-named, else ai line)
         id: resolve_dist_ai
         if: inputs.dist-ai-ref == ''
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
 
       - name: Checkout dist-ai (test suites)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: org-ai-assisted/dist-ai
-          ## Explicit input wins; otherwise the resolved ref -- the component's
-          ## branch-under-test if a same-named branch exists in dist-ai, else master.
-          ## So a coordinated dist-ai (tests) + consumer (behaviour) change lands on
-          ## one branch name and is tested together: no "merge dist-ai first" ordering,
-          ## while master pushes and lone consumer branches stay on dist-ai master.
+          ## Explicit input wins; otherwise the resolved ref.
           ref: ${{ inputs.dist-ai-ref || steps.resolve_dist_ai.outputs.ref }}
           path: dist-ai
           persist-credentials: false
@@ -195,16 +193,12 @@ jobs:
           ## submodules, and recursing multiplies the checkout for no coverage.
           git submodule update --init
 
-      - name: Resolve helper-scripts ref (companion branch, else master)
+      - name: Resolve helper-scripts ref (same-named, else ai line)
         id: resolve_helper_scripts
         if: steps.cfg.outputs.helper_scripts == 'true'
-        ## Same companion-branch resolution as dist-ai above (the action takes the
-        ## companion repo as an input). A coordinated helper-scripts (library) +
-        ## consumer change on one branch name is then tested together, instead of
-        ## the consumer running against helper-scripts@master -- which lacks the
-        ## branch's library changes and yields a false red (e.g. a standalone
-        ## regenerated from the branch's helper-scripts vs a master regen).
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        ## Same resolution as dist-ai above (the action takes the companion repo
+        ## as an input).
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
         with:
           repo: org-ai-assisted/helper-scripts
 
@@ -223,6 +217,29 @@ jobs:
         ## (genmkfile make-helper, git-meld). Logic lives in the committed
         ## dist-ai/ci script, not inline (no embedded shell in CI files).
         run: dist-ai/ci/dist-ai-tests-ci-hs-runtime.sh "${GITHUB_WORKSPACE}/helper-scripts"
+
+      - name: Resolve genmkfile ref (same-named, else ai line)
+        id: resolve_genmkfile
+        if: steps.cfg.outputs.genmkfile == 'true'
+        ## Same resolution as helper-scripts above.
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
+        with:
+          repo: org-ai-assisted/genmkfile
+
+      - name: Checkout genmkfile (for suites that source make-helper-one.bsh)
+        if: steps.cfg.outputs.genmkfile == 'true'
+        ## A source-based suite that sources a package script which in turn sources
+        ## genmkfile's make-helper-one.bsh (developer-meta-files-tests source
+        ## dm-packaging-helper-script) needs the checkout, else the top-level source
+        ## aborts. Opt-in per repo via .github/dm-consumer.yml
+        ## (dist-ai-tests.genmkfile: true) so the clone is not imposed on every
+        ## consumer. Sibling dir, matching component/ and helper-scripts/ above.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: org-ai-assisted/genmkfile
+          ref: ${{ steps.resolve_genmkfile.outputs.ref }}
+          path: genmkfile
+          persist-credentials: false
 
       - name: Checkout terminal-poc-corpus (for suites that drive the PoC corpus)
         if: steps.cfg.outputs.terminal_poc_corpus == 'true'
@@ -275,6 +292,22 @@ jobs:
           # and actionlint's shellcheck pass reports SC2086 anyway.)
           apt-get install --yes --no-install-recommends ${APT_PACKAGES}
 
+      - name: Provision a full-collation UTF-8 locale
+        ## The genmkfile-tests collation canary
+        ## (genmkfile_invoke_name_locale_test.sh) only exercises the
+        ## locale-dependent [A-Za-z] identifier bug under a UTF-8 locale whose
+        ## collation places U+017F inside [A-Za-z] (globasciiranges off). The
+        ## debian:trixie-slim image ships only C / C.UTF-8 / POSIX, so the canary
+        ## would exit 77 (SKIP) -- an UNAUTHORIZED skip that FAILS the run. Generate
+        ## en_US.UTF-8 so the canary (and any other collation-sensitive suite) runs
+        ## for real instead of skipping. The canary auto-selects whichever installed
+        ## UTF-8 locale exposes the bug, so one bug-exposing locale suffices.
+        ## localedef compiles it directly (no /etc/locale.gen edit); apt-get indexes
+        ## are already fresh from the backports setup step above.
+        run: |
+          apt-get install --yes --no-install-recommends locales
+          localedef --inputfile=en_US --charmap=UTF-8 en_US.UTF-8
+
       - name: Install static-analysis CLIs (zizmor, actionlint)
         if: steps.cfg.outputs.static_analysis_tools == 'true'
         ## Neither tool is Debian-packaged, so the apt step above cannot carry
@@ -302,6 +335,7 @@ jobs:
       - name: Run dist-ai suites for this component
         env:
           HS_ARG: ${{ steps.cfg.outputs.hs_arg }}
+          GM_ARG: ${{ steps.cfg.outputs.gm_arg }}
           SKIP_ARGS: ${{ steps.cfg.outputs.skip_args }}
           ## Suites this repo has authorized to exit 77 without failing the run.
           ## An unauthorized skip is a FAILURE: a suite that could not resolve its
@@ -314,7 +348,7 @@ jobs:
           ## when the checkout was not requested (the test then FATALs, as before).
           SECURE_TERMINAL_REPO: ${{ steps.cfg.outputs.secure_terminal == 'true' && format('{0}/secure-terminal', github.workspace) || '' }}
         run: |
-          # shellcheck disable=SC2086  # CATEGORIES / HS_ARG / SKIP_ARGS / ALLOW_SKIP_ARGS are intentional flag lists
+          # shellcheck disable=SC2086  # CATEGORIES / HS_ARG / GM_ARG / SKIP_ARGS / ALLOW_SKIP_ARGS are intentional flag lists
           # Must live INSIDE the run: script, with a single '#'. As a YAML
           # comment above 'run:' it never reached shellcheck at all, so the
           # suppression looked deliberate while doing nothing.
@@ -330,6 +364,7 @@ jobs:
             --component-root "${GITHUB_WORKSPACE}/component" \
             --timeout-core 600 \
             ${HS_ARG} \
+            ${GM_ARG} \
             ${SKIP_ARGS} \
             ${ALLOW_SKIP_ARGS}
 
@@ -367,10 +402,19 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Resolve dist-ai ref (companion branch, else master)
+      - name: Checkout component (a userns test may drive its scripts)
+        ## Self-contained userns tests ignore it; one driving a component script
+        ## (remount-secure --check) reads <COMPONENT>_REPO, which the lane wires
+        ## from this checkout. Harmless when unused.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: component
+          persist-credentials: false
+
+      - name: Resolve dist-ai ref (same-named, else ai line)
         id: resolve_dist_ai
         if: inputs.dist-ai-ref == ''
-        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
 
       - name: Checkout dist-ai (test suites)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -380,13 +424,98 @@ jobs:
           path: dist-ai
           persist-credentials: false
 
+      - name: Resolve helper-scripts ref (same-named, else ai line)
+        id: resolve_helper_scripts
+        ## A userns test driving a component script may need helper-scripts (the
+        ## subject sources it via HELPER_SCRIPTS_PATH, which the lane wires when
+        ## present). Checked out unconditionally; the lane links it only if used.
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
+        with:
+          repo: org-ai-assisted/helper-scripts
+
+      - name: Checkout helper-scripts (a userns subject may source it)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: org-ai-assisted/helper-scripts
+          ref: ${{ steps.resolve_helper_scripts.outputs.ref }}
+          path: helper-scripts
+          persist-credentials: false
+
       - name: Run userns-marked tests (bare runner, apparmor sysctl relaxed)
         ## A dist-ai ref predating the lane (master before this lands, or an old
         ## pinned dist-ai-ref) ships neither the script nor any userns-marked test,
         ## so its absence is a clean no-op, not a 127.
         run: |
-          if [ -x dist-ai/ci/dist-ai-userns-lane.sh ]; then
+          if [ -e dist-ai/ci/dist-ai-userns-lane.sh ] || [ -L dist-ai/ci/dist-ai-userns-lane.sh ]; then
             dist-ai/ci/dist-ai-userns-lane.sh
           else
             echo "dist-ai ref lacks ci/dist-ai-userns-lane.sh (predates the lane); skipping."
+          fi
+
+  root-tests:
+    name: root tests (bare runner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    ## Real root: the hardened dist-ai container runs suites as uid != 0, so a
+    ## component's tests that must write /etc, load a kernel module (uinput), or
+    ## otherwise need genuine root cannot run there. They run HERE on the bare
+    ## ubuntu-24.04 runner (passwordless sudo), via the component's
+    ## '<component>-tests-root' dist-ai suite. dist-ai/ci/dist-ai-root-lane.sh owns
+    ## the logic (relax userns LSM, load uinput, provision the component's declared
+    ## apt deps + helper-scripts runtime, run the suite as root); this job is a thin
+    ## caller (a component with no root suite is a clean no-op). Same owner +
+    ## fork-PR guard as the container job.
+    if: >-
+      vars.CI_ENABLED_ORG_AI_ASSISTED == 'true'
+      && (github.event.pull_request.head.repo.full_name == github.repository || !startsWith(github.event_name, 'pull_request'))
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout component (code under test)
+        ## https://github.com/actions/checkout/releases/tag/v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: component
+          persist-credentials: false
+
+      - name: Resolve dist-ai ref (same-named, else ai line)
+        id: resolve_dist_ai
+        if: inputs.dist-ai-ref == ''
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
+
+      - name: Checkout dist-ai (test suites)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: org-ai-assisted/dist-ai
+          ref: ${{ inputs.dist-ai-ref || steps.resolve_dist_ai.outputs.ref }}
+          path: dist-ai
+          persist-credentials: false
+
+      - name: Resolve helper-scripts ref (same-named, else ai line)
+        id: resolve_helper_scripts
+        ## Root suites may source helper-scripts via its absolute /usr/libexec path
+        ## (permission-hardener). Checked out unconditionally and linked by the lane
+        ## only when present, so no per-consumer opt-in is needed for the root lane.
+        uses: org-ai-assisted/developer-meta-files/.github/actions/resolve-companion-ref@ai
+        with:
+          repo: org-ai-assisted/helper-scripts
+
+      - name: Checkout helper-scripts (root suites source it, e.g. permission-hardener)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: org-ai-assisted/helper-scripts
+          ref: ${{ steps.resolve_helper_scripts.outputs.ref }}
+          path: helper-scripts
+          persist-credentials: false
+
+      - name: Run root-only tests (bare runner, as root)
+        ## A dist-ai ref predating the lane (master before this lands, or an old
+        ## pinned dist-ai-ref) ships no lane script, so its absence is a clean
+        ## no-op, not a 127. The lane itself no-ops for a component with no
+        ## '<component>-tests-root' suite.
+        run: |
+          if [ -e dist-ai/ci/dist-ai-root-lane.sh ] || [ -L dist-ai/ci/dist-ai-root-lane.sh ]; then
+            dist-ai/ci/dist-ai-root-lane.sh
+          else
+            echo "dist-ai ref lacks ci/dist-ai-root-lane.sh (predates the lane); skipping."
           fi

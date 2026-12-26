@@ -22,7 +22,8 @@
 ## byte-identical ~187-line local-python-fuzz.yml files, each re-pinning
 ## the same google/clusterfuzzlite action SHAs and repeating the job
 ## split + step-summary. The action SHAs now have one owner here; a bump
-## propagates to every consumer that '@master'-tracks this file.
+## propagates to every consumer that '@ai'-tracks this file (the org's live
+## integration line; every caller pins @ai, not @master).
 ##
 ## Caller responsibilities (see agents/github-actions.md):
 ##   - Own the triggers, the paths filter, and the schedule (G-A-002:
