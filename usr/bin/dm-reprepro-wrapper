@@ -54,7 +54,7 @@ reprepro_wrap() {
    fi
 
    printf '%s\n' "${bold}${cyan}INFO (#grep-ignore-marker#): reprepro_output:${reset}"
-   printf '%s\n' "${reprepro_output}" | stcat
+   printf '%s\n' "${reprepro_output}" | NO_COLOR=1 stcat
 
    true "INFO: Ok."
 
