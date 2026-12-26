@@ -211,7 +211,7 @@ check_unicode() {
       return 0
    fi
 
-   printf '%s\n' "${filtered_output}" >&2
+   printf '%s\n' "${filtered_output}" | stcat >&2
    printf '%s\n' "\
 $0: ERROR: Unicode found!
 
@@ -224,8 +224,8 @@ See also:
 
 ## Check for trailing spaces.
 check_trailing_whitespace() {
-   local trailing_rc=0
-   grep \
+   local trailing_rc=0 trailing_output
+   trailing_output="$(grep \
       --line-number \
       --recursive \
       --binary-files=without-match \
@@ -236,8 +236,9 @@ check_trailing_whitespace() {
       --exclude=changelog.upstream \
       --exclude-dir=.git \
       -- \
-      '[[:blank:]]$' || trailing_rc=$?
+      '[[:blank:]]$')" || trailing_rc=$?
    if [ "${trailing_rc}" -eq 0 ]; then
+      printf '%s\n' "${trailing_output}" | stcat
       printf '%s\n' "$0: ERROR: Trailing whitespaces found!" >&2
       return 1
    elif [ "${trailing_rc}" -gt 1 ]; then
@@ -312,7 +313,7 @@ check_missing_newline() {
    fi
 
    printf '%s\n' "$0: ERROR: Missing newlines at the end of file found! grep_missing_newline_result_filtered:
-${grep_missing_newline_result_filtered[*]}"
+${grep_missing_newline_result_filtered[*]}" | stcat
    return 1
 }
 
@@ -320,8 +321,8 @@ check_modelines() {
    ## Code duplication. Copied from helper-scripts/usr/bin/modeline-show and adapted.
    modeline_regex='\(\(vi\|[Vv]im\([<=>]\?[0-9]\+\)\?\|[[:space:]]ex\):\|\([[:space:]]\|^\)-\*-\|Local'
    modeline_regex+=' Variables:\)'
-   local modeline_rc=0
-   grep \
+   local modeline_rc=0 modeline_output
+   modeline_output="$(grep \
       --line-number \
       --recursive \
       --binary-files=without-match \
@@ -329,8 +330,9 @@ check_modelines() {
       --exclude-dir=.git \
       --exclude-dir=grml-debootstrap \
       -- \
-      "${modeline_regex}" || modeline_rc=$?
+      "${modeline_regex}")" || modeline_rc=$?
    if [ "${modeline_rc}" -eq 0 ]; then
+     printf '%s\n' "${modeline_output}" | stcat
      printf '%s\n' "$0: ERROR: Vim or Emacs modelines found!" >&2
      return 1
    elif [ "${modeline_rc}" -gt 1 ]; then
