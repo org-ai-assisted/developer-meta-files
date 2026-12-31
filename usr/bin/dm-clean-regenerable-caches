@@ -56,8 +56,13 @@ clean_caches_cleanup() {
 }
 trap clean_caches_cleanup EXIT
 
+## Prune '.git' trees instead of '-not -ipath': '-not -ipath' still DESCENDS
+## every '.git' dir (tens of thousands of loose objects across parent +
+## submodules) and filters after, which is disk-bound on a cold cache. '-prune'
+## never enters them. No '-depth': '-prune' is a no-op under '-depth'; the
+## removal loop's '-d' guard makes nesting order-independent instead.
 if ! find "${source_tree_dir}" \
-  -not -ipath '*/.git/*' \
+  -name '.git' -type d -prune -o \
   -type d \
   \( -name '.pytest_cache' -o \
     -name '.mypy_cache' -o \
@@ -70,6 +75,9 @@ fi
 surprise_cache_dir_list=''
 
 while IFS= read -r -d '' cache_dir; do
+  ## A parent cache dir removed earlier this loop may have taken a nested cache
+  ## dir with it; skip the vanished entry rather than fail its git query.
+  [ -d "${cache_dir}" ] || continue
   if ! cache_tracked="$(git -C "${cache_dir}" ls-files -- . 2>/dev/null)"; then
     surprise_cache_dir_list+="${cache_dir} (git query failed)"$'\n'
     continue

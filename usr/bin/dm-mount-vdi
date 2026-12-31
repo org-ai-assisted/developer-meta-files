@@ -18,6 +18,8 @@ MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
 cd -- "${MYDIR}"
 
 ## XXX: hardcoded path
+## Works on mounts that exist outside of this script.
+dist_build_keep_mount_namespace="true"
 source "${HOME}/derivative-maker/help-steps/pre"
 source "${HOME}/derivative-maker/help-steps/variables"
 
@@ -61,14 +63,15 @@ mount_vdi() {
    mkdir --parents -- "${CHROOT_FOLDER}"
    ${SUDO_TO_ROOT} sync
 
-   ${SUDO_TO_ROOT} guestmount -o allow_other -a "${vdi_file}" -m /dev/sda1 "${CHROOT_FOLDER}"
+   ## dm-unmount-vdi waits for this process.
+   ${SUDO_TO_ROOT} guestmount --pid-file "${CHROOT_FOLDER}.guestmount.pid" -o allow_other --format=vdi --add "${vdi_file}" --inspector "${CHROOT_FOLDER}"
    ${SUDO_TO_ROOT} sync
 }
 
 main() {
    root_check
-   if [ "${BARE_METAL}" = "1" ]; then
-      true "${green}INFO: Skipping script, because BARE_METAL=1: ${BASH_SOURCE[0]}${reset}"
+   if [ "${dist_build_install_to_root:-}" = "true" ]; then
+      true "${green}INFO: Skipping script, because dist_build_install_to_root=true: ${BASH_SOURCE[0]}${reset}"
       exit 0
    else
       mount_vdi

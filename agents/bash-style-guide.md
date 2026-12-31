@@ -723,15 +723,15 @@ undecidable by a single grep, so a positive gate would be noisy.
 The NEGATIVE half IS gate-enforced. A `--` handed to a tool that
 does NOT accept it is a bug -- the tool takes `--` as a literal
 argument or errors out. The gate FAILS on a `--` passed to any
-tool on a verified denylist. Verified rejecters:
+tool on a verified denylist:
 
 - `git check-ref-format` -- `git check-ref-format -- <ref>` exits 129.
-- `stcat` -- it takes EVERY argument as a path, so `stcat -- <file>`
-  tries to read a file literally named `--` and dies with
-  `FileNotFoundError`. Adding the separator here broke
-  helper-scripts' `read_integer_file`, which then reported
-  "Cannot stcat target file" for a file that was present and
-  readable, and took four of tb-updater's e2e scenarios with it.
+
+`stecho` is a verified rejecter that the gate does not check: it prints
+`--`, like `echo`.
+
+`stcat`, `stcatn`, `stprint`, `sttee`, `stsponge`, `strip-markup`,
+`sanitize-string`, `sanitize-echo` and `unicode-show` accept `--`.
 
 Extend the denylist only after confirming against the
 actual binary. NB: `echo` also mishandles `--` (prints it
@@ -960,6 +960,26 @@ That script runs BEFORE helper-scripts is installed, so it falls
 back to plain `command -v`. The same exception applies to
 `pre-push-static` (dist-ai), which must run as a bare git hook
 without sourcing helper-scripts.
+
+**R-094: `in-chroot-check` from helper-scripts, not `ischroot` or
+`systemd-detect-virt --chroot`.**
+
+    if in-chroot-check; then
+
+Why: `ischroot` also reports a chroot in a `pam_namespace` session. The
+comments in `in-chroot-check` explain it. Call it as root. The package
+lists `helper-scripts` in `Depends:`, because a missing command reads as
+"not a chroot". Waiver: `## style-ok: allow-chroot-detection`.
+
+**R-095: Turn `pipefail` off around `#DEBHELPER#` in a maintainer script.**
+
+    set +o pipefail
+    #DEBHELPER#
+    set -o pipefail
+
+Why: config-package-dev inserts `dpkg-divert --list ... | grep -xFq ...`.
+`grep` exits at the first match, `dpkg-divert` can then die from `SIGPIPE`,
+and `pipefail` turns the match into "no such diversion".
 
 
 ## Workflow scripts

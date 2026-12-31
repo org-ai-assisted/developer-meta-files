@@ -386,10 +386,15 @@ libvirt_compress() {
       return 0
    fi
 
-   for file_name_item_full_path in "${file_list_compress_full_path[@]}" ; do
-      ## Save disk space.
-      ## Delete raw and ova images in ${dist_binary_build_folder} after xz archive has been created.
-      safe-rm --force -- "${file_name_item_full_path}"
+   compressed_input_list=("${file_list_compress_full_path[@]}")
+}
+
+## Save disk space. Runs last: libvirt_compress recreates the archive on a rerun
+## and needs its inputs, so they must survive a failure in a later step.
+compressed_inputs_delete() {
+   local file_item
+   for file_item in "${compressed_input_list[@]}" ; do
+      safe-rm --force -- "${file_item}"
    done
 }
 
@@ -498,13 +503,60 @@ Please donate! [C]
    sync
 }
 
+## Publish one image SBOM as a signed sidecar.
+publish_sbom() {
+   local sbom_source sbom_target
+   sbom_source="$1"
+   sbom_target="$2"
+   if [ ! -s "${sbom_source}" ]; then
+      error "image SBOM '${sbom_source}' is missing or empty, refusing to release without '${sbom_target}'. It is written by build-steps.d/*_run-chroot-scripts-post-d, was that step or 76_sbom skipped?"
+      return 1
+   fi
+   cp -- "${sbom_source}" "${sbom_target}"
+   sign_and_verify_all "${sbom_target}"
+   image_sbom_list+=("${sbom_target}")
+}
+
+## Publish the SBOM of every VM in an image. SBOMs are legally required, so an
+## image without them must not be released. Call it with errexit active, else a
+## failed copy or signature goes unnoticed.
 copy_and_sign_sbom() {
-   local file_item target
+   local file_item sbom_item
    file_item="$1"
-   [ -f "${binary_image_raw_file}.cdx.json" ] || return 0
-   safe-rm --force -- "${file_item}.cdx.json"
-   cp -- "${binary_image_raw_file}.cdx.json" "${file_item}.cdx.json"
-   sign_and_verify_all "${file_item}.cdx.json"
+   ## SBOMs of an earlier build of the same version do not describe this image,
+   ## but dm-upload-images could not tell.
+   for sbom_item in "${file_item}.cdx.json" "${file_item}.gateway.cdx.json"; do
+      safe-rm --force -- "${sbom_item}" "${sbom_item}.asc" "${sbom_item}.sig"
+   done
+   if [ "${dist_build_type_long:-}" = "custom-workstation" ]; then
+      true "INFO: ${FUNCNAME[0]}: custom-workstation ships an empty image, there is nothing to list in an SBOM."
+      return 0
+   fi
+   if [ "${dist_build_fast2:-}" = "1" ] && [ ! "${dist_build_redistributable:-}" = "true" ]; then
+      true "INFO: ${FUNCNAME[0]}: '--fast 2' generates no SBOM. dm-upload-images refuses to upload this image."
+      return 0
+   fi
+   publish_sbom "${binary_image_raw_file}.cdx.json" "${file_item}.cdx.json"
+   ## A unified Whonix image is prepared via the Workstation, the other VM is the
+   ## Gateway. dm-upload-images expects the same names.
+   if [ "${vm_multiple}" = "true" ]; then
+      publish_sbom "${binary_image_raw_file_for_unified}.cdx.json" "${file_item}.gateway.cdx.json"
+   fi
+}
+
+## Collect the published SBOMs of an official build in a local git repo.
+archive_image_sboms() {
+   if [ "${#image_sbom_list[@]}" -eq 0 ]; then
+      return 0
+   fi
+   if [ ! "${dist_build_redistributable:-}" = "true" ] || [ "${build_dry_run:-}" = "true" ]; then
+      true "INFO: ${FUNCNAME[0]}: not an official build, not archiving image SBOMs."
+      return 0
+   fi
+   "${dist_developer_meta_files_folder}/usr/bin/dm-sbom-archive" images \
+      "${dist_sbom_images_dir:-${HOME}/sourcesown/dist-sbom-images}" \
+      "sbom: ${dist_build_flavor} ${dist_build_version}" \
+      "${image_sbom_list[@]}"
 }
 
 signatures_create() {
@@ -587,6 +639,7 @@ signatures_create() {
    pwd
 
    local i
+   local -a image_sbom_list=()
    for i in "${!file_list[@]}"; do
       true "Variable Name: ${var_names[i]}"
       true "Variable Content: ${file_list[i]}"
@@ -634,8 +687,7 @@ signatures_create() {
       fi
    done
 
-   ## Original SBOM copy is no longer needed.
-   safe-rm --force -- "${binary_image_raw_file}.cdx.json"
+   archive_image_sboms
 }
 
 legal_files_copy() {
@@ -671,16 +723,26 @@ main() {
 
    sanity_tests "$@"
 
-   if [ "${dist_build_type_long}" = "gateway" ]; then
-      true "$0: INFO: Skip, because dist_build_type_long is gateway. Not needed because of unified Whonix-Gateway and Whonix-Workstation images."
+   ## A unified (non-standalone) gateway ships inside the unified
+   ## Whonix-Gateway+Workstation archive, prepared once via the workstation flavor,
+   ## so skip its own release preparation. A --standalone gateway IS its own named
+   ## artifact and must be prepared. The discriminator is dist_build_standalone,
+   ## NOT vm_multiple: vm_multiple is false for EVERY gateway (gateway is never the
+   ## unified-workstation case), so it cannot tell a standalone gateway apart.
+   if [ "${dist_build_type_long}" = "gateway" ] && [ ! "${dist_build_standalone:-false}" = "true" ]; then
+      true "$0: INFO: Skip, because dist_build_type_long is gateway and this is a unified (non-standalone) build. Not needed because of unified Whonix-Gateway and Whonix-Workstation images."
       return 0
    fi
+
+   ## Set by libvirt_compress.
+   compressed_input_list=()
 
    installer_dist
    libvirt_compress
    virtualbox_export
    windows_installer
    signatures_create
+   compressed_inputs_delete
    sync
 }
 

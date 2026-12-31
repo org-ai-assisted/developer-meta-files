@@ -111,7 +111,7 @@ jobs:
       - name: Install cppcheck + yq
         ## Ubuntu 24.04 ships kislyuk's python-yq jq wrapper, which
         ## ci/dm-consumer-load.sh expects.
-        uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@ai
         with:
           packages: 'cppcheck yq'
           cache-key: ${{ runner.os }}-apt-cppcheck-${{ hashFiles('.github/workflows/reusable-cppcheck.yml') }}

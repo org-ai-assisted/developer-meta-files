@@ -28,7 +28,7 @@
 ## Usage:
 ##
 ##   - uses: actions/checkout@<sha>
-##   - uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@master
+##   - uses: org-ai-assisted/developer-meta-files/.github/actions/apt-install-with-cache@ai
 ##     with:
 ##       packages: 'cppcheck yq'
 ##       cache-key: ${{ runner.os }}-apt-cppcheck-${{ hashFiles('.github/workflows/<this>.yml') }}

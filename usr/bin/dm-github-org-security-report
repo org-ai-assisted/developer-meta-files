@@ -202,7 +202,7 @@ for org in "${ORGS[@]}"; do
 
       while IFS= read -r row; do
          [ -z "${row}" ] && continue
-         printf '%s\n' "${row}"
+         printf '%s\n' "${row}" | NO_COLOR=1 stcat
          total_rows=$(( total_rows + 1 ))
          org_rows=$(( org_rows + 1 ))
       done <<< "${rows}"

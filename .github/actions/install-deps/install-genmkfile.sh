@@ -46,7 +46,39 @@ readonly clone_dir
 readonly upstream_owner="${GENMKFILE_OWNER:-Kicksecure}"
 readonly upstream_url="https://github.com/${upstream_owner}/genmkfile.git"
 
-git clone --depth=1 --no-tags --branch=master -- "${upstream_url}" "${clone_dir}"
+## org-ai-assisted develops on 'ai'; the upstream orgs have no such branch.
+upstream_branch='master'
+if [ "${upstream_owner}" = 'org-ai-assisted' ]; then
+   upstream_branch='ai'
+fi
+readonly upstream_branch
+
+git clone --depth=1 --no-tags --branch="${upstream_branch}" -- "${upstream_url}" "${clone_dir}"
 cd -- "${clone_dir}"
-"${sudo_prefix[@]}" ./usr/bin/genmkfile deb-all-dep
+## genmkfile deb-all-dep-echo parses debian/control with grep-dctrl (dctrl-tools) and
+## cleans up with safe-rm, so both must exist BEFORE it runs. Install them here rather
+## than relying on every caller to add them to apt-packages. DEBIAN_FRONTEND rides the privileged
+## command via env: sudo's env_reset drops a plain export before apt-get runs.
+"${sudo_prefix[@]}" apt-get update
+"${sudo_prefix[@]}" env DEBIAN_FRONTEND=noninteractive \
+   apt-get install --yes --no-install-recommends -- dctrl-tools safe-rm
+## Ubuntu 24.04 does not ship genmkfile's two SBOM libraries. Only a package build uses
+## them, so leave them out where apt does not know them. Any other missing package fails.
+dependency_text="$(./usr/bin/genmkfile deb-all-dep-echo)"
+readonly dependency_text
+dependency_list=()
+while IFS= read -r dependency_item; do
+   case "${dependency_item}" in
+      python3-cyclonedx-lib|python3-packageurl)
+         if ! apt-cache show -- "${dependency_item}" >/dev/null 2>&1; then
+            printf '%s\n' "notice: '${dependency_item}' is not available, left out." >&2
+            continue
+         fi
+         ;;
+   esac
+   dependency_list+=( "${dependency_item}" )
+done <<< "${dependency_text}"
+readonly dependency_list
+"${sudo_prefix[@]}" env DEBIAN_FRONTEND=noninteractive \
+   apt-get install --yes --no-install-recommends -- "${dependency_list[@]}"
 "${sudo_prefix[@]}" ./usr/bin/genmkfile install

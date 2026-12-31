@@ -85,7 +85,11 @@ because there is nothing for them to bump. A `+1` comment on
 **#3746** with our shell-only repos as concrete examples is
 more useful than yet another duplicate issue.
 
-## PinnedDependenciesID firing on `@master` reusable refs
+## PinnedDependenciesID firing on `@master` / `@ai` reusable refs
+
+First-party refs track a branch of this repo: `@master`, or `@ai` (the
+org's integration line). Both branches are under the same admin
+boundary, so everything below applies to `@ai` as well.
 
 **Affects**: every consumer wrapper (kloak, helper-scripts,
 security-misc, derivative-maker) for each `uses:
@@ -289,7 +293,7 @@ The codebase deliberately does not redesign these into a
 and the redesign would push real work onto every reusable for a
 purely cosmetic CodeQL improvement.
 
-## actions/unpinned-tag (CodeQL Actions) on first-party `@master` refs
+## actions/unpinned-tag (CodeQL Actions) on first-party `@master` / `@ai` refs
 
 **Affects**:
 [`reusable-bandit.yml:109`](../.github/workflows/reusable-bandit.yml),
@@ -304,7 +308,7 @@ different ID.
 
 **Why it is intentional**: the G-A-004 rationale in the
 PinnedDependenciesID section above applies verbatim - first-
-party `org-ai-assisted/...` cross-repo refs use `@master`
+party `org-ai-assisted/...` cross-repo refs use `@master` or `@ai`
 deliberately for single-source-of-truth update propagation. The
 composite action lives in this same repo as the reusable
 workflows that consume it; a SHA pin would create cross-file

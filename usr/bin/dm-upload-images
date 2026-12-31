@@ -28,7 +28,7 @@ if ! declare -F was_executed >/dev/null; then
 fi
 
 ## Build upload_file_list (reset) for ONE image file: the image plus its
-## signatures, torrent and checksums. Called once per (file, location) pair from
+## signatures, SBOM, torrent and checksums. Called once per (file, location) pair from
 ## main so each image is uploaded to its own destination.
 show_files() {
    local file_name_item="$1"
@@ -43,13 +43,36 @@ show_files() {
    upload_file_list+=("${file_name_item}")
    upload_file_list+=("${file_name_item}.asc")
 
-   if printf '%s\n' "${file_name_item}.sig" | grep dist-installer ; then
+   ## dm-prepare-release signs only this one with signify. Next to any other file,
+   ## a '.sig' is a leftover of an earlier build and does not match the file.
+   if [ "${file_name_item}" = "${binary_image_installer_dist_file}" ]; then
       upload_file_list+=("${file_name_item}.sig")
-   else
-      if test -f "${file_name_item}.sig" ; then
-         upload_file_list+=("${file_name_item}.sig")
-      fi
    fi
+
+   ## dm-prepare-release writes no provenance sidecars for these three, but does
+   ## for every image. Decided by file, not by sidecar presence: an image whose
+   ## sidecars are missing must be refused by the 'test -f' loop below.
+   case "${file_name_item}" in
+      "${binary_image_installer_dist_file}" | "${binary_image_windows_installer_file}" | "${source_archive_xz_file}")
+         true "INFO: ${FUNCNAME[0]}: not an image, no buildinfo and no SBOM: ${file_name_item}"
+         ;;
+      *)
+         upload_file_list+=("${file_name_item}.dm-buildinfo")
+         upload_file_list+=("${file_name_item}.dm-buildinfo.asc")
+         upload_file_list+=("${file_name_item}.dm-buildinfo.sig")
+         ## Exemption and names as in dm-prepare-release copy_and_sign_sbom.
+         if [ ! "${dist_build_type_long:-}" = "custom-workstation" ]; then
+            upload_file_list+=("${file_name_item}.cdx.json")
+            upload_file_list+=("${file_name_item}.cdx.json.asc")
+            upload_file_list+=("${file_name_item}.cdx.json.sig")
+            if [ "${vm_multiple:-}" = "true" ]; then
+               upload_file_list+=("${file_name_item}.gateway.cdx.json")
+               upload_file_list+=("${file_name_item}.gateway.cdx.json.asc")
+               upload_file_list+=("${file_name_item}.gateway.cdx.json.sig")
+            fi
+         fi
+         ;;
+   esac
 
    upload_file_list+=("${file_name_item}.torrent")
    upload_file_list+=("${file_name_item}.torrent.asc")

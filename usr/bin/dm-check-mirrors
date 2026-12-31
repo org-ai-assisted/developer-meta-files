@@ -39,22 +39,26 @@ as_user="sudo --non-interactive -u checkmirrors"
 
 ${as_user} touch /home/checkmirrors/version.txt
 
-${as_user} scurl ${curl_built_in_args} --url "https://www.whonix.org/w/index.php?title=Template:VersionNew&stable=0&action=raw" --output /home/checkmirrors/version.txt --silent
-
-${as_user} str_replace "<noinclude>[[Category:MultiWiki]]</noinclude>" "" /home/checkmirrors/version.txt >/dev/null
+${as_user} scurl ${curl_built_in_args} --fail --url "https://www.whonix.org/wiki/api/version-stable.txt" --output /home/checkmirrors/version.txt --silent
 
 version=$(stcat /home/checkmirrors/version.txt)
+
+if [[ ! "${version}" =~ ^[0-9.]+$ ]]; then
+   printf '%s\n' "ERROR: version API returned no valid version." >&2
+   exit 1
+fi
 
 #stecho "version: '$version'"
 
 for mirror_item in ${mirror_list} ; do
-   link="${mirror_item}/${version}/Whonix-LXQt-${version}.ova"
+   link="${mirror_item}/${version}/Whonix-LXQt-${version}.Intel_AMD64.ova"
    stecho "link: ${link}"
 
    curl_exit_code=0
 
    scurl \
       ${curl_built_in_args} \
+      --fail \
       --write-out "%{speed_download}" \
       --url "${link}" \
       --retry 0 \

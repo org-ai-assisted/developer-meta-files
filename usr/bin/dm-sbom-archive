@@ -5,7 +5,12 @@
 
 ## AI-Assisted
 
-## Generates SBOMs for built binary packages.
+## Collects SBOMs in local git repos.
+##
+## packages: generates SBOMs for built binary packages and commits them, together
+## with the source-level SBOMs 'genmkfile sbom' wrote to the same directory.
+##
+## images: copies the given image SBOMs and commits them.
 
 ## provides was_executed
 # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
@@ -98,7 +103,8 @@ sbom_archive_present() {
   [ "${total_match_count}" -gt 0 ]
 }
 
-## Archive one binary package's SBOM if it is in the repo for this arch.
+## Archive one binary package's SBOM if it is in the repo for this arch. Sets the
+## caller's binary_found to 'true' if it is.
 sbom_archive_if_present() {
   local repo_dir="$1"
   local codename="$2"
@@ -115,6 +121,8 @@ sbom_archive_if_present() {
     "${package_arch}" || present_status=$?
   case "${present_status}" in
     0)
+      # shellcheck disable=SC2034  ## read by sbom_archive_binaries
+      binary_found='true'
       ;;
     1)
       printf '%s\n' "INFO: sbom_archive_if_present: '${package_name}' ${package_version} ${package_arch} not in the repo, skipping."
@@ -161,12 +169,13 @@ sbom_archive_one() {
   fi
 
   serial="$(sbom_archive_serial "${package_name}" "${package_version}" \
-    "${package_arch}")"
-  timestamp="$(date --utc --date="@${source_date_epoch}" +%Y-%m-%dT%H:%M:%SZ)"
+    "${package_arch}")" || return 1
+  timestamp="$(date --utc --date="@${source_date_epoch}" +%Y-%m-%dT%H:%M:%SZ)" \
+    || return 1
 
   ## Epoch is stripped from version so the filename is identical to that of
   ## the .deb except for the extension.
-  out="${archive_dir}/${package_name}_${package_version##*:}_${package_arch}.cdx.json"
+  out="${archive_dir}/${package_name}_${package_version#*:}_${package_arch}.cdx.json"
   if ! stage_dir="$(mktemp --directory --tmpdir="${archive_dir}" \
     -- .dm-sbom-stage.XXXXXXXX)"; then
     printf '%s\n' "ERROR: sbom_archive_one: cannot create staging dir under '${archive_dir}'." >&2
@@ -231,55 +240,84 @@ sbom_archive_one() {
 }
 
 ## Commit the archive to its local git repo.
+##
+## Called on the LHS of '||', where errexit is off: check every failure explicitly.
 sbom_archive_commit() {
   local archive_dir="$1"
   local message="$2"
 
-  mkdir --parents -- "${archive_dir}"
+  mkdir --parents -- "${archive_dir}" || return 1
   if [ ! -d "${archive_dir}/.git" ]; then
-    git -C "${archive_dir}" init --quiet
+    git -C "${archive_dir}" init --quiet || return 1
   fi
   local gitignore="${archive_dir}/.gitignore"
   if [ -L "${gitignore}" ]; then
     printf '%s\n' "ERROR: sbom_archive_commit: '${gitignore}' is a symlink; refusing to write." >&2
     return 1
   fi
-  append-once "${gitignore}" '.dm-sbom-stage.*'
-  git -C "${archive_dir}" add --all
-  if git -C "${archive_dir}" diff --cached --quiet; then
+  append-once "${gitignore}" '.dm-sbom-stage.*' || return 1
+  ## Stage and commit ONLY this tool's own artifacts: the gitignore plus any flat
+  ## top-level SBOMs. ':(glob)' keeps '*' from crossing '/', so a '.dm-sbom-stage.*/'
+  ## residue subtree and any foreign file are excluded. Never 'add --all', which would
+  ## sweep any unrelated file in the archive checkout into the SBOM commit.
+  ##
+  ## Include the SBOM pathspec only when git ITSELF sees a path it matches -- tracked
+  ## (--cached, so a deleted tracked SBOM still stages its removal) or a non-ignored
+  ## worktree file (--others --exclude-standard, so a top-level '.dm-sbom-stage.*.cdx.json'
+  ## is skipped). An unmatched pathspec is fatal under errexit, so a run that archived no
+  ## SBOM stays a graceful no-op. Gating on git's own pathspec match (not 'find') keeps
+  ## this consistent-by-construction with the 'git add' below.
+  ##
+  ## Out of scope (deliberately NOT handled): an ALREADY-STAGED deletion of the LAST
+  ## tracked *.cdx.json leaves no match here, so its removal is not committed. This tool
+  ## never 'git rm's an SBOM, so that state only arises from an interrupted prior run or
+  ## manual staging; an UNSTAGED worktree deletion is already covered via --cached. Not
+  ## worth the extra git-logic complexity -- do not add it.
+  local sbom_matches
+  local -a commit_scope
+  sbom_matches="$(git -C "${archive_dir}" ls-files --cached --others \
+    --exclude-standard -- ':(glob)*.cdx.json')" || return 1
+  commit_scope=( .gitignore )
+  if [ -n "${sbom_matches}" ]; then
+    commit_scope+=( ':(glob)*.cdx.json' )
+  fi
+  git -C "${archive_dir}" add -- "${commit_scope[@]}" || return 1
+  if git -C "${archive_dir}" diff --cached --quiet -- "${commit_scope[@]}"; then
     return 0
   fi
   git -C "${archive_dir}" \
     -c "user.name=${DEBFULLNAME:-derivative-maker}" \
     -c "user.email=${DEBEMAIL:-dm@local}" \
-    commit --quiet --message "${message}"
+    commit --quiet --message "${message}" -- "${commit_scope[@]}"
 }
 
-## Archive every binary package of the package in the current directory, then
-## commit.
-sbom_archive_run() {
+## Archive every binary package of the package in the current directory. A failing
+## package does not stop the remaining ones; returns 1 if any failed.
+##
+## Called on the LHS of '||', where errexit is off: check every failure explicitly.
+sbom_archive_binaries() {
   local repo_dir="$1"
   local archive_dir="$2"
-  local src_package_name="$3"
+  local package_version="$3"
 
   local control_file='debian/control'
-  [ -f "${control_file}" ] || return 0
 
   if [ ! -d "${repo_dir}/dists" ]; then
-    printf '%s\n' "ERROR: sbom_archive_run: reprepro repo not found at '${repo_dir}'." >&2
+    printf '%s\n' "ERROR: sbom_archive_binaries: reprepro repo not found at '${repo_dir}'." >&2
     return 1
   fi
 
-  local codename native_arch package_version source_date_epoch arch_list_str
-  codename="$(sbom_archive_codename "${repo_dir}")"
-  native_arch="$(dpkg --print-architecture)"
-  package_version="$(dpkg-parsechangelog --show-field Version)"
-  source_date_epoch="$(dpkg-parsechangelog --show-field Timestamp)"
+  local codename native_arch source_date_epoch arch_list_str stanza_list_str
+  codename="$(sbom_archive_codename "${repo_dir}")" || return 1
+  native_arch="$(dpkg --print-architecture)" || return 1
+  source_date_epoch="$(dpkg-parsechangelog --show-field Timestamp)" || return 1
   arch_list_str="${make_cross_build_platform_list:-${native_arch}}"
-
-  local stanza_list_str line package_name binary_architecture build_arch
   stanza_list_str="$(grep-dctrl --show-field=Package,Architecture '' \
-    "${control_file}")"
+    "${control_file}")" || return 1
+
+  local line package_name binary_architecture build_arch binary_found rc
+  rc=0
+  binary_found='false'
   package_name=""
   binary_architecture=""
   while IFS= read -r line; do
@@ -293,21 +331,80 @@ sbom_archive_run() {
           sbom_archive_if_present \
             "${repo_dir}" "${codename}" "${package_name}" \
             "${package_version}" all "${native_arch}" "${source_date_epoch}" \
-            "${archive_dir}"
+            "${archive_dir}" || rc=1
         else
           for build_arch in ${arch_list_str}; do
             sbom_archive_if_present \
               "${repo_dir}" "${codename}" "${package_name}" \
               "${package_version}" "${build_arch}" "${build_arch}" \
-              "${source_date_epoch}" "${archive_dir}"
+              "${source_date_epoch}" "${archive_dir}" || rc=1
           done
         fi
         ;;
     esac
   done <<< "${stanza_list_str}"
+  ## For example a repair run after the checkout moved on to another version.
+  if [ "${rc}" -eq 0 ] && [ "${binary_found}" = 'false' ]; then
+    printf '%s\n' "ERROR: sbom_archive_binaries: '${repo_dir}' has no binary package of version ${package_version}. Check out the published version." >&2
+    return 1
+  fi
+  return "${rc}"
+}
+
+## Archive every binary package of the package in the current directory, then
+## commit. Commits what was written even if a package failed, so that it is not
+## swept into the next package's commit.
+sbom_archive_run() {
+  local repo_dir="$1"
+  local archive_dir="$2"
+
+  [ -f 'debian/control' ] || return 0
+
+  local package_version source_package_name rc
+  package_version="$(dpkg-parsechangelog --show-field Version)" || return 1
+  source_package_name="$(dpkg-parsechangelog --show-field Source)" || return 1
+
+  rc=0
+  sbom_archive_binaries "${repo_dir}" "${archive_dir}" "${package_version}" \
+    || rc=1
 
   sbom_archive_commit "${archive_dir}" \
-    "sbom: ${src_package_name} ${package_version}"
+    "sbom: ${source_package_name} ${package_version}" || rc=1
+  return "${rc}"
+}
+
+## Copy finished image SBOMs into the archive, then commit.
+sbom_archive_images() {
+  local archive_dir="$1"
+  local message="$2"
+  shift 2
+
+  local sbom_file sbom_name stage_out
+  mkdir --parents -- "${archive_dir}"
+  for sbom_file in "$@"; do
+    if [ ! -s "${sbom_file}" ]; then
+      printf '%s\n' "ERROR: sbom_archive_images: '${sbom_file}' is missing or empty." >&2
+      return 1
+    fi
+    sbom_name="$(basename -- "${sbom_file}")"
+    ## sbom_archive_commit only commits this name pattern.
+    if [[ "${sbom_name}" != *.cdx.json ]]; then
+      printf '%s\n' "ERROR: sbom_archive_images: '${sbom_file}' is not named '*.cdx.json'." >&2
+      return 1
+    fi
+    ## Renamed into place, so an interrupt cannot truncate an archived SBOM.
+    stage_out="${archive_dir}/.dm-sbom-stage.${sbom_name}"
+    cp -- "${sbom_file}" "${stage_out}"
+    mv --force --no-target-directory -- "${stage_out}" "${archive_dir}/${sbom_name}"
+  done
+  sbom_archive_commit "${archive_dir}" "${message}"
+}
+
+usage() {
+  printf '%s\n' \
+    "Usage: ${0##*/} packages <repo_dir> <archive_dir>" \
+    "       ${0##*/} images <archive_dir> <commit_message> <sbom_file>..." >&2
+  exit 1
 }
 
 main() {
@@ -319,11 +416,22 @@ main() {
   shopt -s shift_verbose
   export LC_ALL=C
 
-  if [ "$#" -ne 3 ]; then
-    printf '%s\n' "Usage: ${0##*/} <repo_dir> <archive_dir> <src_package_name>" >&2
-    exit 1
-  fi
-  sbom_archive_run "$@"
+  local mode="${1:-}"
+  case "${mode}" in
+    packages)
+      [ "$#" -eq 3 ] || usage
+      shift
+      sbom_archive_run "$@"
+      ;;
+    images)
+      [ "$#" -ge 4 ] || usage
+      shift
+      sbom_archive_images "$@"
+      ;;
+    *)
+      usage
+      ;;
+  esac
 }
 
 if was_executed "${BASH_SOURCE[0]}"; then

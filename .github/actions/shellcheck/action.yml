@@ -11,7 +11,7 @@
 ## Insert into any job's steps list:
 ##
 ##   - uses: actions/checkout@<sha>
-##   - uses: org-ai-assisted/developer-meta-files/.github/actions/shellcheck@master
+##   - uses: org-ai-assisted/developer-meta-files/.github/actions/shellcheck@ai
 ##     with:
 ##       paths: 'usr/libexec/msgcollector etc/profile.d'
 ##       excludes: 'SC1091,SC1090,SC2034'

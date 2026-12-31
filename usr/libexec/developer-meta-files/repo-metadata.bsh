@@ -368,11 +368,6 @@ add_repo  mediawiki-extensions-CookieToBodyClass       k  \
    "https://www.kicksecure.com/wiki/Dev/mediawiki"  \
    "mediawiki extension cookies css kicksecure"
 
-add_repo  mediawiki-extensions-CSS                     k  \
-   "GitHub mirror of MediaWiki extension CSS, with upstream development hosted in Gerrit"  \
-   "https://www.kicksecure.com/wiki/Dev/mediawiki"  \
-   "mediawiki extension css gerrit kicksecure"
-
 add_repo  mediawiki-extensions-Kicksecure              k  \
    "MediaWiki extension for kicksecure.com"  \
    "https://www.kicksecure.com/wiki/Dev/mediawiki"  \

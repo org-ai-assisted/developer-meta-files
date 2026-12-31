@@ -180,8 +180,7 @@ spdx_reuse_generate_toml() {
          '  "COPYING",' \
          '  "LICENSES/**",' \
          '  "debian/**",' \
-         '  "auto-generated-man-pages/**",' \
-         '  "usr/share/sbom/**",'
+         '  "auto-generated-man-pages/**",'
       for p in "${extra[@]}"; do
          [ -n "${p}" ] || continue
          p="${p//\\/\\\\}"

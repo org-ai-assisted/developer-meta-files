@@ -1,40 +1,24 @@
-#!/bin/bash
+#!/bin/bash -e
 
-## wiki-vbox-version-update - Find new versions of VirtualBox and update the
-##   links in the wiki accordingly.
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
 
-set -o errexit
-set -o nounset
-set -o pipefail
-set -o errtrace
-shopt -s inherit_errexit
-shopt -s shift_verbose
-export LC_ALL=C
+## dm-virtualbox-update-local-and-wiki-links - Find new VirtualBox versions and
+## update the download links in the local 'windows/virtualbox' files and in the
+## wiki page.
 
-true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
-
-MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
-
-if [ "${MYDIR}" = "/usr/bin" ]; then
-   true "INFO: Run from: /usr/bin"
-   ## XXX: hardcoded path
-   derivative_maker_source_code_dir="${HOME}/derivative-maker"
-else
-   true "INFO: Run from: source code folder"
-   derivative_maker_source_code_dir="$(cd -- "${MYDIR}" && cd -- "../../../../../" && pwd)"
+## provides was_executed
+# shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
+source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/check_runtime.bsh || true
+if ! declare -F was_executed >/dev/null; then
+   printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+   exit 1
 fi
-
-## required by: make-helper-one.bsh
-cd -- "${derivative_maker_source_code_dir}"
 
 # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/has.bsh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/has.bsh
 # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/log_run_die.sh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/log_run_die.sh
-
-for dep_tool in mw-fetch mw-edit stecho stsponge overwrite str_replace; do
-  has "${dep_tool}" || die 1 "'${dep_tool}' not on PATH"
-done
 
 declare -A url_cache
 declare -A wiki_cache
@@ -53,22 +37,19 @@ get_url_cached () {
 }
 
 get_wiki_page_cached () {
-   local wiki_page cache_id tmpfile
+   local wiki_repo wiki_page cache_id page_file
 
-   wiki_page="${1:-}"
+   wiki_repo="${1:-}"
+   wiki_page="${2:-}"
+   [ -z "${wiki_repo}" ] && return 1
    [ -z "${wiki_page}" ] && return 1
 
-   cache_id="${WIKI_URL} - ${wiki_page}"
+   cache_id="${wiki_repo} - ${wiki_page}"
 
-   ## 'mktemp' inside the cache-miss branch only: on a cache hit (every repeat
-   ## lookup) we never fetch, so creating a temp file then would just leak it.
    if [ -z "${wiki_cache["${cache_id}"]:-}" ]; then
-      tmpfile="$(mktemp)"
-      mw-fetch "${WIKI_URL}" "${wiki_page}" "${tmpfile}"
-      wiki_cache["${cache_id}"]="$(cat -- "${tmpfile}")"
-      ## Leftover temp file is by design - kept on disk so a
-      ## developer can inspect it after a failure.
-      printf '%s\n' "INFO: get_wiki_page_cached tmp file kept for review: ${tmpfile}"
+      page_file="${wiki_repo}/${wiki_page}.mw"
+      [ -f "${page_file}" ] || return 1
+      wiki_cache["${cache_id}"]="$(cat -- "${page_file}")"
    fi
 
    wiki_content="${wiki_cache["${cache_id}"]}"
@@ -80,7 +61,7 @@ get_wiki_page_cached () {
 # }
 
 extract_url () {
-   local content regex line match
+   local content regex line
 
    content="${1:-}"
    regex="${2:-}"
@@ -117,14 +98,16 @@ get_url_from_page () {
 }
 
 get_url_from_wiki () {
-   local wiki_page release_regex content result
+   local wiki_repo wiki_page release_regex result
 
-   wiki_page="${1:-}"
-   release_regex="${2:-}"
+   wiki_repo="${1:-}"
+   wiki_page="${2:-}"
+   release_regex="${3:-}"
+   [ -z "${wiki_repo}" ] && return 1
    [ -z "${wiki_page}" ] && return 1
    [ -z "${release_regex}" ] && return 1
 
-   get_wiki_page_cached "${wiki_page}"
+   get_wiki_page_cached "${wiki_repo}" "${wiki_page}"
    readarray -t result < <(extract_url "${wiki_content}" "${release_regex}")
 
    if [ "${#result[@]}" -eq 0 ]; then
@@ -137,16 +120,18 @@ get_url_from_wiki () {
 }
 
 replace_wiki_string () {
-   local wiki_page orig_string new_string cache_id tmpfile
+   local wiki_repo wiki_page orig_string new_string cache_id tmpfile
 
-   wiki_page="${1:-}"
-   orig_string="${2:-}"
-   new_string="${3:-}"
+   wiki_repo="${1:-}"
+   wiki_page="${2:-}"
+   orig_string="${3:-}"
+   new_string="${4:-}"
+   [ -z "${wiki_repo}" ] && return 1
    [ -z "${wiki_page}" ] && return 1
    [ -z "${orig_string}" ] && return 1
    [ -z "${new_string}" ] && return 1
 
-   cache_id="${WIKI_URL} - ${wiki_page}"
+   cache_id="${wiki_repo} - ${wiki_page}"
    wiki_content="${wiki_cache["${cache_id}"]}"
    [ -z "${wiki_content}" ] && return 1
 
@@ -162,21 +147,25 @@ replace_wiki_string () {
 }
 
 save_cached_page_to_wiki () {
-   local wiki_page tmpfile
+   local wiki_repo wiki_page page_file
 
-   wiki_page="${1:-}"
+   wiki_repo="${1:-}"
+   wiki_page="${2:-}"
+   [ -z "${wiki_repo}" ] && return 1
    [ -z "${wiki_page}" ] && return 1
 
-   tmpfile="$(mktemp)"
+   get_wiki_page_cached "${wiki_repo}" "${wiki_page}"
 
-   get_wiki_page_cached "${wiki_page}"
-   overwrite "${tmpfile}" "${wiki_content}" >/dev/null
+   page_file="${wiki_page}.mw"
+   overwrite "${wiki_repo}/${page_file}" "${wiki_content}" >/dev/null
 
-   mw-edit "${WIKI_URL}" "${tmpfile}" "${wiki_page}"
+   if git -C "${wiki_repo}" diff --quiet -- "${page_file}"; then
+      return 0
+   fi
 
-   ## Leftover temp file is by design - kept on disk so a developer
-   ## can inspect it after a failure.
-   printf '%s\n' "INFO: save_cached_page_to_wiki tmp file kept for review: ${tmpfile}"
+   git -C "${wiki_repo}" commit --quiet \
+      --message 'update VirtualBox host software download links' \
+      -- "${page_file}"
 }
 
 declare wiki_vbox_page vbox_download_page vbox_win_regex vbox_macos_intel64_regex vbox_macos_arm64_regex
@@ -186,26 +175,49 @@ vbox_win_regex='https:\/\/download.virtualbox.org\/virtualbox\/.*\/VirtualBox-.*
 vbox_macos_intel64_regex='https:\/\/download.virtualbox.org\/virtualbox\/.*\/VirtualBox-.*OSX.dmg'
 vbox_macos_arm64_regex='https:\/\/download.virtualbox.org\/virtualbox\/.*\/VirtualBox-.*macOSArm64.dmg'
 
-## The VirtualBox host software installation template is mirrored on both
-## wikis. The page title is identical; only the domain differs. Each wiki is
-## fetched, compared and updated independently.
-declare -a wiki_url_list=(
-   'https://www.kicksecure.com/w'
-   'https://www.whonix.org/w'
-)
+declare -a wiki_backup_repo_list
+if [ -n "${dm_wiki_backup_repo_list:-}" ]; then
+   read -r -a wiki_backup_repo_list <<< "${dm_wiki_backup_repo_list}"
+else
+   wiki_backup_repo_list=(
+      "${HOME:?}/private-sources/kicksecure-wiki-backup"
+      "${HOME:?}/private-sources/whonix-wiki-backup"
+   )
+fi
 
 main () {
-   local vbox_win_latest vbox_macos_intel64_latest vbox_macos_arm64_latest \
-      vbox_win_current vbox_macos_intel64_current vbox_macos_arm64_current \
-      update_done sha_link_root sha_link_full WIKI_URL
+   set -o errexit
+   set -o nounset
+   set -o pipefail
+   set -o errtrace
+   shopt -s inherit_errexit
+   shopt -s shift_verbose
+   export LC_ALL=C
 
-#    if [ ! -v WIKI_API_USER_NAME ]; then
-#       stecho "ERROR: No username provided! Please ensure WIKI_API_USER_NAME is set in the environment."
-#       exit 1
-#    elif [ ! -v WIKI_API_USER_PASS ]; then
-#       stecho "ERROR: No user password provided! Please ensure WIKI_API_USER_PASS is set in the environment."
-#       exit 1
-#    fi
+   local MYDIR derivative_maker_source_code_dir dep_tool \
+      vbox_win_latest vbox_macos_intel64_latest vbox_macos_arm64_latest \
+      vbox_win_current vbox_macos_intel64_current vbox_macos_arm64_current \
+      sha_link_root sha_link_full wiki_backup_repo
+
+   true "INFO: Currently running script: ${BASH_SOURCE[0]} $*"
+
+   MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
+
+   if [ "${MYDIR}" = "/usr/bin" ]; then
+      true "INFO: Run from: /usr/bin"
+      ## XXX: hardcoded path
+      derivative_maker_source_code_dir="${HOME}/derivative-maker"
+   else
+      true "INFO: Run from: source code folder"
+      derivative_maker_source_code_dir="$(cd -- "${MYDIR}" && cd -- "../../../../../" && pwd)"
+   fi
+
+   ## required by: make-helper-one.bsh
+   cd -- "${derivative_maker_source_code_dir}"
+
+   for dep_tool in git stecho stsponge overwrite str_replace; do
+      has "${dep_tool}" || die 1 "'${dep_tool}' not on PATH"
+   done
 
    get_url_from_page "${vbox_download_page}" "${vbox_win_regex}"; vbox_win_latest="${func_result}"
    get_url_from_page "${vbox_download_page}" "${vbox_macos_intel64_regex}"; vbox_macos_intel64_latest="${func_result}"
@@ -220,47 +232,38 @@ main () {
    [ -n "${vbox_macos_intel64_latest}" ] || die 1 "no latest macOS/Intel VirtualBox URL scraped from '${vbox_download_page}'"
    [ -n "${vbox_macos_arm64_latest}" ]   || die 1 "no latest macOS/ARM VirtualBox URL scraped from '${vbox_download_page}'"
 
-   ## The same links are mirrored on every wiki in 'wiki_url_list'. Each wiki
-   ## is fetched, compared and (if changed) saved independently, because its
-   ## current page content is cached per wiki (the cache key includes
-   ## WIKI_URL).
-   for WIKI_URL in "${wiki_url_list[@]}"; do
-      update_done='false'
+   for wiki_backup_repo in "${wiki_backup_repo_list[@]}"; do
+      if [ ! -f "${wiki_backup_repo}/${wiki_vbox_page}.mw" ]; then
+         1>&2 stecho "WARNING: '${wiki_vbox_page}.mw' not found in '${wiki_backup_repo}'; skipping it."
+         continue
+      fi
 
-      get_url_from_wiki "${wiki_vbox_page}" "${vbox_win_regex}"; vbox_win_current="${func_result}"
-      get_url_from_wiki "${wiki_vbox_page}" "${vbox_macos_intel64_regex}"; vbox_macos_intel64_current="${func_result}"
-      get_url_from_wiki "${wiki_vbox_page}" "${vbox_macos_arm64_regex}"; vbox_macos_arm64_current="${func_result}"
+      get_url_from_wiki "${wiki_backup_repo}" "${wiki_vbox_page}" "${vbox_win_regex}"; vbox_win_current="${func_result}"
+      get_url_from_wiki "${wiki_backup_repo}" "${wiki_vbox_page}" "${vbox_macos_intel64_regex}"; vbox_macos_intel64_current="${func_result}"
+      get_url_from_wiki "${wiki_backup_repo}" "${wiki_vbox_page}" "${vbox_macos_arm64_regex}"; vbox_macos_arm64_current="${func_result}"
 
       ## Each replace is guarded: replace_wiki_string returns non-zero when the
       ## current URL is not present on the page (nothing to replace). If called
       ## as a bare command, it would abort the whole run under 'errexit' -- and
-      ## kill the other links, the other wiki, and the local file writes below.
-      ## Warn and carry on instead, and only mark the page dirty on success.
+      ## kill the other links, the other repos, and the local file writes below.
+      ## Warn and carry on instead.
       if [ "${vbox_win_latest}" != "${vbox_win_current}" ]; then
-         if replace_wiki_string "${wiki_vbox_page}" "${vbox_win_current}" "${vbox_win_latest}"; then
-            update_done='true'
-         else
-            1>&2 stecho "WARNING: could not replace the Windows link on ${WIKI_URL} (current URL not found on the page); skipping it."
+         if ! replace_wiki_string "${wiki_backup_repo}" "${wiki_vbox_page}" "${vbox_win_current}" "${vbox_win_latest}"; then
+            1>&2 stecho "WARNING: could not replace the Windows link in '${wiki_backup_repo}' (current URL not found on the page); skipping it."
          fi
       fi
       if [ "${vbox_macos_intel64_latest}" != "${vbox_macos_intel64_current}" ]; then
-         if replace_wiki_string "${wiki_vbox_page}" "${vbox_macos_intel64_current}" "${vbox_macos_intel64_latest}"; then
-            update_done='true'
-         else
-            1>&2 stecho "WARNING: could not replace the macOS/Intel link on ${WIKI_URL} (current URL not found on the page); skipping it."
+         if ! replace_wiki_string "${wiki_backup_repo}" "${wiki_vbox_page}" "${vbox_macos_intel64_current}" "${vbox_macos_intel64_latest}"; then
+            1>&2 stecho "WARNING: could not replace the macOS/Intel link in '${wiki_backup_repo}' (current URL not found on the page); skipping it."
          fi
       fi
       if [ "${vbox_macos_arm64_latest}" != "${vbox_macos_arm64_current}" ]; then
-         if replace_wiki_string "${wiki_vbox_page}" "${vbox_macos_arm64_current}" "${vbox_macos_arm64_latest}"; then
-            update_done='true'
-         else
-            1>&2 stecho "WARNING: could not replace the macOS/ARM link on ${WIKI_URL} (current URL not found on the page); skipping it."
+         if ! replace_wiki_string "${wiki_backup_repo}" "${wiki_vbox_page}" "${vbox_macos_arm64_current}" "${vbox_macos_arm64_latest}"; then
+            1>&2 stecho "WARNING: could not replace the macOS/ARM link in '${wiki_backup_repo}' (current URL not found on the page); skipping it."
          fi
       fi
 
-      if [ "${update_done}" = 'true' ]; then
-         save_cached_page_to_wiki "${wiki_vbox_page}"
-      fi
+      save_cached_page_to_wiki "${wiki_backup_repo}" "${wiki_vbox_page}"
    done
 
    sha_link_root="$(dirname -- "${vbox_win_latest}")"
@@ -279,4 +282,7 @@ main () {
    true "SUCCESS"
 }
 
-main "$@"
+## Only auto-run when executed, not when sourced (unit tests source it).
+if was_executed "${BASH_SOURCE[0]}"; then
+   main "$@"
+fi

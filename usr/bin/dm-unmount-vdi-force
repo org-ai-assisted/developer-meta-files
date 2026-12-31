@@ -18,10 +18,10 @@ MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
 cd -- "${MYDIR}"
 
 ## XXX: hardcoded path
+## Works on mounts that exist outside of this script.
+dist_build_keep_mount_namespace="true"
 source "${HOME}/derivative-maker/help-steps/pre"
 source "${HOME}/derivative-maker/help-steps/variables"
-# shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/has.bsh
-source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/has.bsh
 
 exception_handler_unmount_vdi_force() {
    : printf '%s\n' "
@@ -36,8 +36,8 @@ unmount_vdi_force() {
 
    sync || true
 
-   "${MYDIR}"/unprevent-daemons-from-starting || true
-   "${MYDIR}"/unchroot-raw || true
+   "${dist_source_help_steps_folder}"/unprevent-daemons-from-starting "$@" || true
+   "${dist_source_help_steps_folder}"/unchroot-raw "$@" || true
 
    ## Will be called if there is an error.
    ## || true to avoid more errors and to ensure
@@ -45,13 +45,14 @@ unmount_vdi_force() {
 
    sync || true
 
-   if has guestunmount; then
-      true "${bold}${cyan}INFO: guestunmount available, using it, ok... ${reset}"
-      guestunmount "${CHROOT_FOLDER}" || true
-   else
-      ## guestunmount is not available in Debian Wheezy. Only since Debian Jessie.
-      true "${bold}${cyan}INFO: guestunmount not available, using \"fusermount -u\" instead, ok... ${reset}"
-      fusermount -u "${CHROOT_FOLDER}" || true
+   local pid_file guestmount_pid
+   pid_file="${CHROOT_FOLDER}.guestmount.pid"
+   ${SUDO_TO_ROOT} guestunmount "${CHROOT_FOLDER}" || true
+   ## guestmount still writes to the disk after the unmount.
+   ## The pid file stays if guestmount still runs, for another attempt.
+   if guestmount_pid="$(${SUDO_TO_ROOT} cat -- "${pid_file}")" \
+      && timeout --kill-after=10 300 tail --pid="${guestmount_pid}" --follow /dev/null; then
+      safe-rm --force -- "${pid_file}" || true
    fi
    sync
 
@@ -62,11 +63,11 @@ unmount_vdi_force() {
 }
 
 main() {
-   if [ "${BARE_METAL}" = "1" ]; then
-      true "${green}INFO: Skipping script, because BARE_METAL=1: ${BASH_SOURCE[0]}${reset}"
+   if [ "${dist_build_install_to_root:-}" = "true" ]; then
+      true "${green}INFO: Skipping script, because dist_build_install_to_root=true: ${BASH_SOURCE[0]}${reset}"
       exit 0
    else
-      unmount_vdi_force
+      unmount_vdi_force "$@"
    fi
 }
 

@@ -204,6 +204,12 @@ jobs:
         ## ci/dm-consumer-load.sh (via codeql-load-config.sh)
         ## expects.
         run: |
+          ## The hosted runner preinstalls a Microsoft apt source (dotnet/edge)
+          ## we never use; its recurring 403 / key-rotation unsigned-repo state
+          ## fails `apt-get update --error-on=any` (exit 100) even though yq
+          ## comes only from the Ubuntu repos. Drop it so the strict update
+          ## gates solely on the repos yq actually needs.
+          sudo --non-interactive rm --force /etc/apt/sources.list.d/microsoft-prod.list
           sudo --non-interactive apt-get update --error-on=any
           sudo --non-interactive apt-get install --yes --no-install-recommends yq
 

@@ -60,6 +60,13 @@ readonly clone_dir
 readonly upstream_owner="${HELPER_SCRIPTS_OWNER:-Kicksecure}"
 readonly upstream_url="https://github.com/${upstream_owner}/helper-scripts.git"
 
-git clone --depth=1 --no-tags --branch=master -- "${upstream_url}" "${clone_dir}"
+## org-ai-assisted develops on 'ai'; the upstream orgs have no such branch.
+upstream_branch='master'
+if [ "${upstream_owner}" = 'org-ai-assisted' ]; then
+   upstream_branch='ai'
+fi
+readonly upstream_branch
+
+git clone --depth=1 --no-tags --branch="${upstream_branch}" -- "${upstream_url}" "${clone_dir}"
 cd -- "${clone_dir}"
 "${sudo_prefix[@]}" genmkfile install

@@ -137,7 +137,7 @@ PERSON/BOT disable it (mirrors run no workflows). MIRROR and PROJECT both
 keep it on, under the SAME allow-list (`allowed_actions: selected`):
 github-owned actions + verified creators + the `org-ai-assisted/
 developer-meta-files` reusable-workflow and action patterns. Those
-patterns are load-bearing -- without them a same-org `uses:` call to a
+patterns are load-bearing -- without them a cross-org `uses:` call to a
 developer-meta-files reusable workflow fails at startup with zero jobs
 (how a PROJECT consumer breaks). MIRROR is where AI-assisted dev + CI +
 scanner suites run.
@@ -289,8 +289,10 @@ The bot is `role=member` on both SOURCE orgs, and `SOURCE_ORGS` is
 commented out of the `ORGS` array in `dm-github-org-policy` pending an
 admin token:
 
-- `--apply` never reaches Kicksecure / Whonix.
-- `--dry-run` / `--audit` reach them only via
+- `--apply` reaches Kicksecure / Whonix only if an admin sets `ORGS_OVERRIDE`
+  to include them (it feeds `ORGS` for every mode, `--apply` included); in the
+  default scope they are omitted from `ORGS`, so `--apply` does not touch them.
+- `--dry-run` / `--audit` likewise reach them only via
   `ORGS_OVERRIDE='Kicksecure,Whonix'`.
 - Deleting version configs is 13 pull requests an owner must merge,
   not an API call, even with an admin token.

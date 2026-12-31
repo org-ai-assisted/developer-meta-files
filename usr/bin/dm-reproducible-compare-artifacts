@@ -39,6 +39,7 @@ usage() {
    exit 2
 }
 
+original_args=( "$@" )
 target=""
 dir_a=""
 dir_b=""
@@ -91,6 +92,19 @@ case "${target}" in
       usage
       ;;
 esac
+
+## The mounts made through sudo must be visible to the comparison. Without the
+## right to do that, the artifacts are compared directly.
+if [ "${target}" = "qcow2" ] && [ ! "${EUID}" = "0" ] \
+   && sudo --non-interactive -- unshare --mount -- true 2>/dev/null; then
+   MYDIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )"
+   if [ -z "${HELPER_SCRIPTS_PATH:-}" ] && [ -d "${MYDIR}/../../../helper-scripts" ]; then
+      HELPER_SCRIPTS_PATH="${MYDIR}/../../../helper-scripts"
+   fi
+   # shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/mount-namespace.sh
+   source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/mount-namespace.sh
+   mount_namespace_reexec "${HOME}" -- "$(realpath -- "${BASH_SOURCE[0]}")" "${original_args[@]}"
+fi
 
 ## Locate the single artifact of the wanted type under a directory and store it
 ## in the global 'found_artifact'.
@@ -350,8 +364,8 @@ filesystem_mounts_teardown() {
    fi
 }
 
-mount_a="$(mktemp --directory)"
-mount_b="$(mktemp --directory)"
+mount_a=""
+mount_b=""
 inner_a=""
 inner_b=""
 diffoscope_rc=0
@@ -388,8 +402,11 @@ filesystem_and_unpack_cleanup() {
 }
 
 if [ "${target}" = "qcow2" ]; then
-   unpack_a="$(mktemp --directory --tmpdir=/var/tmp)"
-   unpack_b="$(mktemp --directory --tmpdir=/var/tmp)"
+   ## Below the home: root can have other '/tmp' and '/var/tmp' folders than the user.
+   mount_a="$(mktemp --directory --tmpdir="${HOME}")"
+   mount_b="$(mktemp --directory --tmpdir="${HOME}")"
+   unpack_a="$(mktemp --directory --tmpdir="${HOME}")"
+   unpack_b="$(mktemp --directory --tmpdir="${HOME}")"
    trap unpack_and_mount_points_cleanup EXIT
    if tar --extract --xz --file "${artifact_a}" --directory "${unpack_a}" 2>> "${report}" \
       && tar --extract --xz --file "${artifact_b}" --directory "${unpack_b}" 2>> "${report}"; then

@@ -204,6 +204,7 @@ Source-Repo: $(val project_clearnet)
 ${source_state_block}
 Source-Version: $(val dist_build_version)${version_normalized_field}
 Flavor: $(val dist_build_flavor)
+Standalone: $(val dist_build_standalone)
 Target: ${target}
 Build-Type: $(val dist_build_type)
 Architecture: $(val dist_build_target_arch)

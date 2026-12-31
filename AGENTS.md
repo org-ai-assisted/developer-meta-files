@@ -32,6 +32,7 @@ feedback loop.
 | Consumer-template propagation + per-repo overlays | [`agents/github-actions-consumer-templates.md`](agents/github-actions-consumer-templates.md) |
 | Threat model + trust boundaries | [`agents/security.md`](agents/security.md) |
 | Per-daemon W^X hardening of a systemd unit | [`agents/systemd-wx-hardening.md`](agents/systemd-wx-hardening.md) |
+| Choosing a process exit code | [`agents/exit-codes.md`](agents/exit-codes.md) |
 
 ## developer-meta-files only
 
